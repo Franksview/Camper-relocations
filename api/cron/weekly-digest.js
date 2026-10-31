@@ -10,11 +10,10 @@
 // Rate-limited at 4 emails/sec to stay within Resend free tier.
 //
 // 2026-09: Imoova removed as a data source/affiliate partner (see decisions.md).
-// There's no drop-in replacement for a city-less "any deal" feed, so fetchTopDeals
-// returns [] until a replacement source is wired in — the existing "no deals ->
-// skip send" path below handles that gracefully.
+// 2026-10-31: the city-less feed is now the Roadsurfer Rally page (free scrape).
 
-import { buildDigestEmail, sendEmail } from '../_lib/email.js';
+import { buildDigestEmail, sendEmail, reserveDailyEmailSlot, releaseDailyEmailSlot } from '../_lib/email.js';
+import { fetchRoadsurferDeals } from '../_lib/search-core.js';
 
 const DIGEST_SENT_KEY_PREFIX = 'digest:weekly:sent:';
 const AUTO_SEND_LOG_KEY = 'email:auto-sent-log';
@@ -49,8 +48,20 @@ async function getRedis() {
 }
 
 async function fetchTopDeals(limit = 5) {
-  // No live data source since Imoova removal — see file header comment.
-  return [];
+  // Soonest departures first, one deal per origin city so the digest shows spread.
+  const deals = (await fetchRoadsurferDeals())
+    .slice()
+    .sort((a, b) => (a.date_start || '').localeCompare(b.date_start || ''));
+  const picked = [];
+  const origins = new Set();
+  for (const d of deals) {
+    const origin = (d.from || '').toLowerCase();
+    if (origins.has(origin)) continue;
+    origins.add(origin);
+    picked.push(d);
+    if (picked.length >= limit) break;
+  }
+  return picked;
 }
 
 function computeStats(deals) {
@@ -174,8 +185,13 @@ export default async function handler(req, res) {
     const batch = eligible.slice(i, i + BATCH_SIZE);
     const batchResults = await Promise.all(batch.map(async (sub) => {
       try {
+        // Daily Resend cap (shared with match-subscribers)
+        if (!(await reserveDailyEmailSlot(redis))) {
+          return { email: sub.email, sent: false, reason: 'daily email cap' };
+        }
         const { html, subject } = buildDigestEmail(sub, deals, stats);
         const r = await sendEmail({ to: sub.email, subject, html, fromName: 'Frank from Movacamper' });
+        if (!r.sent) await releaseDailyEmailSlot(redis);
         if (r.sent) {
           // Mark as sent this week
           await redis.sadd(sentKey, sub.email).catch(() => {});

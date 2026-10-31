@@ -157,6 +157,12 @@ module.exports = async function handler(req, res) {
     }
 
     if (AUTO_SEND) {
+      // Daily Resend cap (shared with weekly-digest) — over it, retry next cron run
+      if (!(await reserveDailyEmailSlot(redis))) {
+        results.skipped++;
+        results.details.push({ email: sub.email, reason: 'deferred (daily email cap)' });
+        return 'deferred';
+      }
       const sendResult = await sendEmail({
         to: sub.email,
         subject: emailData.subject,
@@ -184,6 +190,7 @@ module.exports = async function handler(req, res) {
         return 'sent';
       }
       // Send failed — log and skip (drafts retired; next cron retries)
+      await releaseDailyEmailSlot(redis);
       results.errors++;
       results.details.push({ email: sub.email, action: `send-failed: ${draftPayload.type}`, reason: sendResult.reason });
       return 'error';
@@ -200,6 +207,7 @@ module.exports = async function handler(req, res) {
   const {
     buildDealAlertEmail, buildDigestEmail,
     buildNearbyAlertEmail, buildDateFlexAlertEmail, sendEmail,
+    reserveDailyEmailSlot, releaseDailyEmailSlot,
   } = await getEmailHelpers();
 
   const {

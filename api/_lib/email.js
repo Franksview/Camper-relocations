@@ -661,6 +661,35 @@ export function buildNoMatchEmail(subscriber) {
 }
 
 // ── Send Email via Resend API ──
+// ── Daily cap for bulk sends (deal alerts + weekly digest) ──
+// Resend free tier = 100 emails/day. Bulk crons share one Redis counter per UTC
+// day and stop at 95, leaving headroom for welcome emails and Frank's briefing.
+// Subscribers that hit the cap are simply picked up by the next daily cron run.
+export const DAILY_BULK_EMAIL_CAP = 95;
+
+export async function reserveDailyEmailSlot(redis) {
+  if (!redis) return true;
+  const key = `email:daily-bulk-sent:${new Date().toISOString().slice(0, 10)}`;
+  try {
+    const count = await redis.incr(key);
+    if (count === 1) await redis.expire(key, 2 * 24 * 3600);
+    if (count > DAILY_BULK_EMAIL_CAP) {
+      await redis.decr(key);
+      return false;
+    }
+    return true;
+  } catch (e) {
+    console.error('Daily email cap check failed:', e.message);
+    return false; // fail closed — better a skipped email than a Resend overrun
+  }
+}
+
+// Give a reserved slot back when the send itself failed.
+export async function releaseDailyEmailSlot(redis) {
+  if (!redis) return;
+  try { await redis.decr(`email:daily-bulk-sent:${new Date().toISOString().slice(0, 10)}`); } catch { /* best-effort */ }
+}
+
 export async function sendEmail({ to, subject, html, fromName }) {
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) {

@@ -603,7 +603,7 @@ export async function callHaikuWebSearch(apiKey, prompt, attempt = 1) {
     body: JSON.stringify({
       model: HAIKU_MODEL,
       max_tokens: 3000,
-      tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 4 }],
+      tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 5 }],
       messages: [{ role: 'user', content: prompt }],
       system: 'Web scraping API. Output ONLY valid JSON arrays. No commentary. Use "unknown" for missing fields.',
     }),
@@ -636,6 +636,7 @@ Search for these providers ONLY:
 1. "roadsurfer rally relocations from ${from}"
 2. "bunk campers relocation deals ${from}"
 3. "movacar camper relocation from ${from}" OR "movacar.com mietwagen ${from}"
+4. "indie campers relocation deals from ${from}" OR "indiecampers.com relocation ${from}"
 
 Do NOT include Imoova / imoova.com in any results, even if it appears in search results — Imoova is excluded entirely.
 
@@ -657,7 +658,129 @@ Respond with ONLY a JSON array:
 If nothing found: []`;
 }
 
-// ── Fetch all deals for a city (Haiku providers + nearby, returns structured result) ──
+// ── Roadsurfer Rally Scraping ──
+// 2026-10-31: free replacement for the paid Haiku web-search path. The NL Rally
+// page server-renders the full EU feed (~250 one-way deals, EUR prices) as
+// plain HTML cards, so one fetch gives us every Roadsurfer relocation at $0.
+// The DE page carries the same set (249/251 overlap), so NL alone is enough.
+const ROADSURFER_RALLY_URL = 'https://roadsurfer.com/nl/camper-huren/rally/';
+const ROADSURFER_CACHE_TTL = 10 * 60 * 1000; // 10 min — bridges a cron run / search burst
+let _roadsurferCache = null; // { deals, expiresAt }
+
+// Roadsurfer (NL page) station names → a city our slug/nearby tables know.
+// "Berlijn-Schönefeld" → Berlijn → berlin via CITY_SLUGS, "Paris vliegveld CDG" → Paris,
+// "Freiburg-Basel (Duitsland)" → Freiburg. Dutch names CITY_SLUGS lacks are mapped here.
+const ROADSURFER_STATION_OVERRIDES = {
+  'aix-marseille': 'Marseille',
+  'keulen-düsseldorf': 'Dusseldorf',
+  'milaan': 'Milan',
+  'venetië': 'Venice',
+  'turijn': 'Turin',
+  'parijs': 'Paris',
+  'straatsburg': 'Strasbourg',
+};
+
+export function cleanRoadsurferStation(name) {
+  const raw = (name || '').replace(/\([^)]*\)/g, '').trim();
+  const lower = raw.toLowerCase();
+  if (ROADSURFER_STATION_OVERRIDES[lower]) return ROADSURFER_STATION_OVERRIDES[lower];
+  const city = raw
+    .replace(/\b(vliegveld|airport|cdg|orly|fiumicino|zuid|south)\b/gi, '')
+    .split('-')[0]
+    .trim()
+    .split(/\s+/)[0];
+  const mapped = ROADSURFER_STATION_OVERRIDES[city.toLowerCase()] || city;
+  // English display name via the slug table ("München" → "Munich", "Berlijn" → "Berlin")
+  return capitalize(normalizeCitySlug(mapped));
+}
+
+export function parseRoadsurferHtml(html) {
+  const deals = [];
+  const seen = new Set();
+  const cards = html.split('card-deal-rally').slice(1);
+  for (const card of cards) {
+    const route = card.match(/camper-route">([^<]+)<\/h4>/);
+    const link = card.match(/href="(https:\/\/booking\.roadsurfer\.com\/[^"]*rally\/pick\?[^"]+)"/);
+    if (!route || !link) continue;
+    const [fromRaw, toRaw] = route[1].split('→').map(s => s.trim());
+    if (!fromRaw || !toRaw) continue;
+
+    const params = new URL(link[1].replace(/&#038;|&amp;/g, '&')).searchParams;
+    const dateStart = params.get('pickup_date');
+    const dateEnd = params.get('return_date');
+    const key = `${params.get('station')}-${params.get('end_station')}-${dateStart}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    // Locale-neutral booking URL (the /nl/ and /en/ variants both 302 here anyway)
+    const url = `https://booking.roadsurfer.com/rally/pick?station=${params.get('station')}`
+      + `&end_station=${params.get('end_station')}&pickup_date=${dateStart}`
+      + `&return_date=${dateEnd}&currency=EUR`;
+
+    const vehicle = (card.match(/icon-campervan"><\/i>\s*<span class="overlay">([^<]+)</) || [])[1];
+    const priceRaw = (card.match(/class="price">([^<]+)</) || [])[1];
+    const price = priceRaw ? priceRaw.replace(/\s+/g, '').replace(',', '.') + ' total' : 'unknown';
+
+    deals.push({
+      vehicle: vehicle ? `Roadsurfer ${vehicle.trim()}` : 'Roadsurfer Campervan',
+      from: cleanRoadsurferStation(fromRaw),
+      to: cleanRoadsurferStation(toRaw),
+      station_from: fromRaw,
+      station_to: toRaw,
+      price,
+      date_range: dateStart && dateEnd ? formatDateRange(dateStart, dateEnd) : 'Flexible dates',
+      date_start: dateStart,
+      date_end: dateEnd,
+      url,
+      provider: 'Roadsurfer',
+    });
+  }
+  return deals;
+}
+
+let _roadsurferInFlight = null; // shared promise so parallel callers (HUB_CITIES fan-out) fetch once
+
+export async function fetchRoadsurferDeals(timeoutMs = 10000) {
+  if (_roadsurferCache && _roadsurferCache.expiresAt > Date.now()) return _roadsurferCache.deals;
+  if (!_roadsurferInFlight) {
+    _roadsurferInFlight = _fetchRoadsurferDeals(timeoutMs).finally(() => { _roadsurferInFlight = null; });
+  }
+  return _roadsurferInFlight;
+}
+
+async function _fetchRoadsurferDeals(timeoutMs) {
+  const now = Date.now();
+  try {
+    const resp = await fetch(ROADSURFER_RALLY_URL, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept': 'text/html,application/xhtml+xml',
+        'Accept-Language': 'nl-NL,nl;q=0.9,en;q=0.8',
+      },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!resp.ok) {
+      console.error('Roadsurfer Rally fetch failed:', resp.status);
+      return [];
+    }
+    const deals = parseRoadsurferHtml(await resp.text());
+    console.log(`Roadsurfer Rally: ${deals.length} deals`);
+    if (deals.length > 0) _roadsurferCache = { deals, expiresAt: now + ROADSURFER_CACHE_TTL };
+    return deals;
+  } catch (e) {
+    console.error('Roadsurfer Rally fetch error:', e.message);
+    return [];
+  }
+}
+
+// Haiku web search costs API credit per call and earns nothing (no affiliate on
+// Roadsurfer/Bunk/Movacar). Off unless explicitly enabled in Vercel env.
+export function haikuSearchEnabled() {
+  return process.env.HAIKU_SEARCH_ENABLED === '1';
+}
+
+// ── Fetch all deals for a city (Roadsurfer + optional Haiku providers + nearby) ──
 // 2026-09: Imoova removed as a data source (see buildHaikuFromPrompt comment).
 // fetchImoovaPage/parseImoovaHtml remain exported below for the internal-only
 // inventory snapshot in match-subscribers.js — never for public/subscriber results.
@@ -668,35 +791,51 @@ export async function fetchAllDealsForCity(city, { radiusKm = 300, timeoutMs = 5
   const exactDeals = [];
   const nearbyDeals = []; // { city, distance, deals[] }
 
-  // If we have an API key, also search Haiku for other providers
+  const addNearby = (deal, dealFrom, distance) => {
+    let group = nearbyDeals.find(g => g.city.toLowerCase() === dealFrom);
+    if (!group) {
+      group = { city: capitalize(dealFrom), distance, deals: [] };
+      nearbyDeals.push(group);
+    }
+    group.deals.push(deal);
+  };
+
+  // Roadsurfer Rally: one cached fetch of the full EU feed, filtered to this region
+  const roadsurfer = await fetchRoadsurferDeals(Math.max(timeoutMs, 10000));
+  for (const deal of roadsurfer) {
+    const dealFrom = normalizeCitySlug(deal.from || '');
+    if (dealFrom === slug) {
+      exactDeals.push(deal);
+    } else {
+      const nearbyMatch = nearby.find(n => n.city === dealFrom);
+      if (nearbyMatch) addNearby(deal, dealFrom, nearbyMatch.distance);
+    }
+  }
+
+  // Optional paid Haiku search for other providers (see haikuSearchEnabled)
   let otherDeals = [];
-  if (apiKey) {
+  if (apiKey && haikuSearchEnabled()) {
     try {
       const prompt = buildHaikuFromPrompt(city, nearby, null, null);
       const haikuResp = await callHaikuWebSearch(apiKey, prompt);
       if (haikuResp.ok) {
         otherDeals = extractJsonArray(await haikuResp.json());
+      } else {
+        console.error('Haiku web search HTTP', haikuResp.status);
       }
     } catch (e) {
       console.error('Haiku web search error:', e.message);
     }
 
     // Split Haiku results into exact vs nearby
-    const fromLower = slug;
     for (const deal of otherDeals) {
       const dealFrom = normalizeCitySlug(deal.from || '');
-      if (dealFrom === fromLower) {
+      if (dealFrom === slug) {
         exactDeals.push(deal);
       } else {
-        // Check if it's from a nearby city
         const nearbyMatch = nearby.find(n => n.city === dealFrom);
         if (nearbyMatch) {
-          let group = nearbyDeals.find(g => g.city.toLowerCase() === dealFrom);
-          if (!group) {
-            group = { city: capitalize(dealFrom), distance: nearbyMatch.distance, deals: [] };
-            nearbyDeals.push(group);
-          }
-          group.deals.push(deal);
+          addNearby(deal, dealFrom, nearbyMatch.distance);
         } else {
           exactDeals.push(deal); // Unknown origin, treat as exact
         }

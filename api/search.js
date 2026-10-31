@@ -1,15 +1,19 @@
 // Vercel Serverless Function — Movacamper v7
 // 2026-09: Imoova removed as a data source/affiliate partner — their terms only
 // cover personal link-sharing, not aggregator listings, and suspended our account
-// over it (see decisions.md). Deals now come solely from Claude Haiku web_search
-// across the remaining providers (Roadsurfer, Bunk Campers, Movacar).
+// over it (see decisions.md).
+// 2026-10-31: deals now come from a free scrape of the Roadsurfer Rally feed.
+// The paid Haiku web_search path (Bunk Campers, Movacar, …) only runs when
+// HAIKU_SEARCH_ENABLED=1 — it silently returned nothing for 7 weeks once the
+// API credit ran out.
 // Uses shared search-core module for parsing/city logic.
 
 import {
   DEFAULT_PRICE,
   NEARBY_CITIES, normalizeCitySlug, capitalize, formatDateRange,
-  getNearbyCities,
+  getNearbyCities, matchDealsToDate,
   cleanCityName, identifyProvider, extractJsonArray, callHaikuWebSearch,
+  fetchRoadsurferDeals, haikuSearchEnabled,
 } from './_lib/search-core.js';
 
 const cache = new Map();
@@ -77,7 +81,6 @@ export default async function handler(req, res) {
   }
 
   const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) return res.status(500).json({ error: 'API key not configured' });
 
   try {
     const nearby = from ? getNearbyCities(from, searchRadius) : [];
@@ -106,6 +109,7 @@ Search for ALL of these providers:
 1. "roadsurfer rally relocations to ${searchTo}"
 2. "bunk campers relocation deals to ${searchTo}"
 3. "movacar camper relocation to ${searchTo}" OR "movacar.com mietwagen ${searchTo}"
+4. "indie campers relocation deals to ${searchTo}" OR "indiecampers.com relocation ${searchTo}"
 
 Do NOT include Imoova / imoova.com in any results — Imoova is excluded entirely.
 
@@ -135,6 +139,7 @@ Search for these providers ONLY:
 1. "roadsurfer rally relocations from ${from}"
 2. "bunk campers relocation deals ${from}"
 3. "movacar camper relocation from ${from}" OR "movacar.com mietwagen ${from}"
+4. "indie campers relocation deals from ${from}" OR "indiecampers.com relocation ${from}"
 
 Do NOT include Imoova / imoova.com in any results — Imoova is excluded entirely.
 
@@ -157,15 +162,18 @@ Respond with ONLY a JSON array:
 If nothing found: []`;
     }
 
-    const haikuResponse = await callHaikuWebSearch(apiKey, prompt);
-
-    // -- Process Haiku results --
+    // -- Process Haiku results (optional, paid) --
     let otherDeals = [];
-    if (haikuResponse.ok) {
-      try {
-        otherDeals = extractJsonArray(await haikuResponse.json());
-      } catch (e) {
-        console.error('Haiku web_search parse error:', e.message);
+    if (apiKey && haikuSearchEnabled()) {
+      const haikuResponse = await callHaikuWebSearch(apiKey, prompt);
+      if (haikuResponse.ok) {
+        try {
+          otherDeals = extractJsonArray(await haikuResponse.json());
+        } catch (e) {
+          console.error('Haiku web_search parse error:', e.message);
+        }
+      } else {
+        console.error('Haiku web_search HTTP', haikuResponse.status);
       }
     }
 
@@ -186,6 +194,38 @@ If nothing found: []`;
         return { ...d, nearby_distance: 0, nearby_from: null };
       });
     }
+
+    // -- Roadsurfer Rally (free scrape, cached) filtered to the searched region --
+    let roadsurferDeals = [];
+    try {
+      const all = await fetchRoadsurferDeals();
+      const toRegion = new Map(searchTo
+        ? [[normalizeCitySlug(searchTo), 0], ...getNearbyCities(searchTo, searchRadius).map(n => [n.city, n.distance])]
+        : []);
+      if (from) {
+        const fromSlug = normalizeCitySlug(from);
+        const fromRegion = new Map([[fromSlug, 0], ...nearby.map(n => [n.city, n.distance])]);
+        for (const d of all) {
+          const dist = fromRegion.get(normalizeCitySlug(d.from || ''));
+          if (dist === undefined) continue;
+          if (dist > 0) nearbyCitiesSearched.push({ city: normalizeCitySlug(d.from), distance: dist });
+          roadsurferDeals.push({
+            ...d,
+            nearby_distance: dist,
+            nearby_from: dist > 0 ? d.from : null,
+            direction_match: toRegion.has(normalizeCitySlug(d.to || '')),
+          });
+        }
+      } else if (searchTo) {
+        roadsurferDeals = all
+          .filter(d => toRegion.has(normalizeCitySlug(d.to || '')))
+          .map(d => ({ ...d, nearby_distance: 0, nearby_from: null, direction_match: true }));
+      }
+      if (date) roadsurferDeals = matchDealsToDate(roadsurferDeals, date, flexibility);
+    } catch (e) {
+      console.error('Roadsurfer search error:', e.message);
+    }
+    otherDeals = [...roadsurferDeals, ...otherDeals];
 
     // === Merge, sort & deduplicate ===
     let allDeals = otherDeals.map(d => ({
@@ -223,7 +263,7 @@ If nothing found: []`;
     const seen = new Set();
     const seenCrossCity = new Set();
     allDeals = allDeals.filter(d => {
-      const key = `${(d.from||'').toLowerCase()}|${(d.to||'').toLowerCase()}|${(d.vehicle||'').toLowerCase()}`;
+      const key = `${(d.from||'').toLowerCase()}|${(d.to||'').toLowerCase()}|${(d.vehicle||'').toLowerCase()}|${(d.date_range||'').toLowerCase()}`;
       if (seen.has(key)) return false;
       seen.add(key);
       const crossKey = `${(d.to||'').toLowerCase()}|${(d.vehicle||'').toLowerCase()}|${(d.price||'').toLowerCase()}|${(d.date_range||'').toLowerCase()}`;
@@ -264,11 +304,11 @@ If nothing found: []`;
         from: from || null, to: searchTo || null, date, flexibility,
         headingTowards: headingTowards || null,
         radius: searchRadius,
-        nearby_cities_searched: nearbyCitiesSearched,
+        nearby_cities_searched: [...new Map(nearbyCitiesSearched.map(n => [n.city, n])).values()],
         count: allDeals.length,
         cached: false,
         timestamp: new Date().toISOString(),
-        sources: { web_search: otherDeals.length },
+        sources: { roadsurfer: roadsurferDeals.length, web_search: otherDeals.length - roadsurferDeals.length },
         signals,
       },
       debug: {
