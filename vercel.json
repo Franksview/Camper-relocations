@@ -12,7 +12,8 @@
   ],
   "crons": [
     { "path": "/api/cron/match-subscribers", "schedule": "0 8 * * *" },
-    { "path": "/api/cron/weekly-digest", "schedule": "0 8 * * 3" }
+    { "path": "/api/cron/weekly-digest", "schedule": "0 8 * * 3" },
+    { "path": "/api/broadcast?campaign=blackweek-nov26&mode=cron", "schedule": "0 7 16-18 11 *" }
   ],
   "headers": [
     {

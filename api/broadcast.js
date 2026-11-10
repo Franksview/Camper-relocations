@@ -12,7 +12,8 @@
 //        → date-gated: refuses to send before campaign.validFrom
 //        → logs each send to email:broadcast-log
 
-import { sendEmail, getUnsubUrl } from './_lib/email.js';
+import { createHash } from 'node:crypto';
+import { sendEmail, getUnsubUrl, detectLanguage, reserveDailyEmailSlot, releaseDailyEmailSlot } from './_lib/email.js';
 
 const TEST_RECIPIENT = 'frank@movacamper.com';
 
@@ -77,7 +78,105 @@ const CAMPAIGNS = {
     validUntil: '2026-08-31',
     build: (sub) => buildTestimonialEmail(sub),
   },
+  // Camperdays Black Week (Awin promo mails 5 Nov 2026). Awin rule: only
+  // advertise inside the promo window → date gate 16 Nov – 1 Dec.
+  // Counts toward the shared 95/day bulk cap (see useDailyCap).
+  'blackweek-nov26': {
+    subject: 'Black Week: €220 off a campervan trip 🚐',
+    fromName: 'Frank from Movacamper',
+    validFrom: '2026-11-16',
+    validUntil: '2026-12-01',
+    useDailyCap: true,
+    // Vercel cron (07:00 UTC, before the 08:00 deal matcher) sends 95/day on
+    // these dates only, so 243 subs are covered in 3 mornings. Deal alerts
+    // are deferred a day on these mornings — Frank's call (2026-11-10).
+    cronDays: ['2026-11-16', '2026-11-17', '2026-11-18'],
+    build: (sub) => buildBlackWeekEmail(sub),
+  },
 };
+
+// ─── Camperdays Black Week (nov 2026) ───
+// Per-country Awin programme + site + code. Subscriber country is derived from
+// their city's language (detectLanguage). Everything that isn't NL/DE/FR/ES
+// goes to the English-language UK site (code BLACKCAMPERUK, £).
+const BLACKWEEK_MARKETS = {
+  nl: { awinmid: 52891, site: 'https://www.camperdays.nl',    code: 'BLACKCAMPER',   off: '€220', min: '€2,000' },
+  de: { awinmid: 52889, site: 'https://www.camperdays.de',    code: 'BLACKCAMPER',   off: '€220', min: '€2,000' },
+  fr: { awinmid: 52893, site: 'https://www.camperdays.fr',    code: 'BLACKCAMPER',   off: '€220', min: '€2,000' },
+  es: { awinmid: 52113, site: 'https://www.camperdays.es',    code: 'BLACKCAMPER',   off: '€220', min: '€2,000' },
+  uk: { awinmid: 52885, site: 'https://www.camperdays.co.uk', code: 'BLACKCAMPERUK', off: '£220', min: '£2,000' },
+};
+
+export function blackWeekMarket(sub) {
+  const city = sub?.city && sub.city !== 'any' ? sub.city : '';
+  const lang = city ? detectLanguage(city) : 'en';
+  return BLACKWEEK_MARKETS[lang] || BLACKWEEK_MARKETS.uk;
+}
+
+// Opaque per-subscriber click ref (no PII in URLs — security baseline).
+function clickRef(prefix, email) {
+  return prefix + '-' + createHash('sha256').update(String(email).toLowerCase()).digest('hex').slice(0, 10);
+}
+
+export function buildBlackWeekEmail(sub) {
+  const email = sub?.email || 'preview@example.com';
+  const m = blackWeekMarket(sub);
+  const unsubUrl = getUnsubUrl(email);
+  const url = `https://www.awin1.com/cread.php?awinmid=${m.awinmid}&awinaffid=1795498&ued=${encodeURIComponent(m.site)}&clickref=${encodeURIComponent(clickRef('bw-nov26', email))}`;
+  const siteName = m.site.replace('https://www.', '');
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Movacamper — Black Week campervan deal</title>
+</head>
+<body style="margin:0;padding:0;background:#f7f5f1;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1f2937;line-height:1.55;">
+<div style="max-width:560px;margin:0 auto;padding:24px 20px;">
+
+  <div style="text-align:center;margin-bottom:20px;">
+    <div style="font-family:Georgia,serif;font-size:1.5rem;color:#2d6a4f;font-weight:700;">Movacamper</div>
+  </div>
+
+  <h2 style="font-family:Georgia,serif;font-size:1.4rem;font-weight:400;color:#1f2937;margin:0 0 12px;">🚐 Black Week: ${m.off} off your 2027 campervan trip</h2>
+
+  <p style="font-size:15px;color:#374151;margin:0 0 16px;">Hey,</p>
+
+  <p style="font-size:15px;color:#374151;margin:0 0 16px;">Relocation deals are great when the dates line up — but if you're already dreaming about a longer road trip next spring or summer, now is a smart moment to lock it in. Our partner <strong>Camperdays</strong> is running a Black Week deal until December 1.</p>
+
+  <div style="background:#fff8e6;border:1.5px solid #f5b731;border-radius:10px;padding:18px;margin:20px 0;">
+    <div style="font-size:13px;text-transform:uppercase;letter-spacing:0.08em;color:#b8860b;font-weight:700;margin-bottom:8px;">Black Week deal</div>
+    <div style="font-size:15px;line-height:1.9;color:#1f2937;">
+      💰 <strong>${m.off} off</strong> bookings of ${m.min} or more<br>
+      🏷️ Code: <code style="background:#fff;padding:3px 8px;border-radius:4px;border:1px solid #f5b731;font-size:14px;font-weight:700;letter-spacing:0.05em;">${m.code}</code><br>
+      📅 Book <strong>by December 1, 2026</strong> on ${esc(siteName)}
+    </div>
+  </div>
+
+  <p style="font-size:15px;color:#374151;margin:0 0 20px;">Camperdays compares <strong>30+ campervan rental companies</strong> across Europe, so you can pick the van, pickup city and dates that fit your plan.</p>
+
+  <div style="text-align:center;margin:28px 0;">
+    <a href="${url}" style="display:inline-block;background:#e8734a;color:#fff;padding:14px 32px;border-radius:8px;font-size:16px;font-weight:700;text-decoration:none;box-shadow:0 3px 10px rgba(232,115,74,0.25);">🚐 See Camperdays deals &rarr;</a>
+  </div>
+
+  <p style="font-size:13px;color:#6b7280;text-align:center;margin:0 0 20px;">Enter <strong>${m.code}</strong> at checkout. Not combinable with other offers; on-site payments don't count toward the minimum.</p>
+
+  <hr style="border:none;border-top:1px solid #e5e7eb;margin:28px 0;">
+
+  <p style="font-size:12px;color:#9ca3af;line-height:1.55;margin:0 0 12px;"><em>Small note: Camperdays is an affiliate partner — we earn a small commission when you book through us. The price stays the same for you, and every booking helps keep Movacamper running.</em></p>
+
+  <p style="font-size:14px;color:#374151;margin:16px 0 6px;">Happy travels,</p>
+  <p style="font-size:14px;color:#374151;margin:0 0 24px;">Frank · Movacamper</p>
+
+  <div style="text-align:center;margin-top:24px;padding-top:20px;border-top:1px solid #e5e7eb;">
+    <a href="${esc(unsubUrl)}" style="font-size:12px;color:#9ca3af;text-decoration:underline;">Unsubscribe</a>
+  </div>
+
+</div>
+</body>
+</html>`;
+}
 
 // ─── HTML escape helper ───
 function esc(s) {
@@ -332,23 +431,41 @@ export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method === 'OPTIONS') return res.status(200).end();
 
-  // Auth
-  const token = req.query.token;
-  const dashToken = process.env.DASH_TOKEN;
-  if (!dashToken) return res.status(500).json({ error: 'Server misconfigured: DASH_TOKEN not set' });
-  if (token !== dashToken) return res.status(401).json({ error: 'Unauthorized' });
-
   // Campaign selection
   const campaignId = req.query.campaign;
   const config = CAMPAIGNS[campaignId];
+
+  // Scheduled send via Vercel cron (GET). Same trust model as
+  // match-subscribers: CRON_SECRET bearer, or the x-vercel-cron header while
+  // CRON_SECRET isn't configured. Only works for campaigns with cronDays and
+  // only on those UTC dates; date gate + dedupe + daily cap still apply, so a
+  // spoofed call can't do more than the scheduled run would.
+  let mode = req.query.mode || 'preview';
+  if (mode === 'cron') {
+    const cronSecret = process.env.CRON_SECRET;
+    const isCron = (!!cronSecret && req.headers?.authorization === `Bearer ${cronSecret}`)
+      || req.headers?.['x-vercel-cron'] === '1';
+    if (!isCron) return res.status(401).json({ error: 'Unauthorized' });
+    const today = new Date().toISOString().slice(0, 10);
+    if (!config || !Array.isArray(config.cronDays) || !config.cronDays.includes(today)) {
+      return res.status(200).json({ ok: true, skipped: 'not a scheduled send day', campaign: campaignId || null, today });
+    }
+    mode = 'send';
+  } else {
+    // Auth
+    const token = req.query.token;
+    const dashToken = process.env.DASH_TOKEN;
+    if (!dashToken) return res.status(500).json({ error: 'Server misconfigured: DASH_TOKEN not set' });
+    if (token !== dashToken) return res.status(401).json({ error: 'Unauthorized' });
+  }
+  const token = req.query.token;
+
   if (!config) {
     return res.status(400).json({
       error: 'Unknown campaign',
       available: Object.keys(CAMPAIGNS),
     });
   }
-
-  const mode = req.query.mode || 'preview';
 
   // ─── PREVIEW MODE ───
   if (mode === 'preview') {
@@ -374,10 +491,11 @@ export default async function handler(req, res) {
 
   // ─── SEND MODE ───
   if (mode === 'send') {
-    if (req.method !== 'POST') {
+    const viaCron = req.query.mode === 'cron';
+    if (!viaCron && req.method !== 'POST') {
       return res.status(405).json({ error: 'Send mode requires POST' });
     }
-    if (req.query.confirm !== 'true') {
+    if (!viaCron && req.query.confirm !== 'true') {
       return res.status(400).json({ error: 'Send mode requires ?confirm=true' });
     }
 
@@ -457,6 +575,12 @@ export default async function handler(req, res) {
     for (let i = 0; i < queue.length; i += BATCH_SIZE) {
       const batch = queue.slice(i, i + BATCH_SIZE);
       const batchResults = await Promise.all(batch.map(async (sub) => {
+        // Shared 95/day bulk cap (Resend free tier). Over the cap → deferred;
+        // just re-run the send on a later day, the broadcast-log dedupe skips
+        // everyone who already got it.
+        if (config.useDailyCap && !(await reserveDailyEmailSlot(redis))) {
+          return { email: sub.email, sent: false, deferred: true, reason: 'daily cap reached' };
+        }
         try {
           const html = config.build(sub);
           const r = await sendEmail({
@@ -465,6 +589,7 @@ export default async function handler(req, res) {
             html,
             fromName: config.fromName,
           });
+          if (!r.sent && config.useDailyCap) await releaseDailyEmailSlot(redis);
           if (r.sent) {
             const entry = JSON.stringify({
               email: sub.email,
@@ -477,6 +602,7 @@ export default async function handler(req, res) {
           }
           return { email: sub.email, sent: false, reason: r.reason };
         } catch (err) {
+          if (config.useDailyCap) await releaseDailyEmailSlot(redis);
           return { email: sub.email, sent: false, reason: err.message };
         }
       }));
@@ -486,7 +612,8 @@ export default async function handler(req, res) {
     }
     await redis.ltrim('email:broadcast-log', 0, 499).catch(() => {});
     const sent = results.filter(r => r.sent);
-    const failed = results.filter(r => !r.sent);
+    const deferred = results.filter(r => r.deferred);
+    const failed = results.filter(r => !r.sent && !r.deferred && r.reason !== 'already sent in earlier run');
     const skipped = subs.length - eligible.length;
 
     return res.status(200).json({
@@ -496,6 +623,7 @@ export default async function handler(req, res) {
       total: subs.length,
       eligible: eligible.length,
       sent: sent.length,
+      deferred: deferred.length,
       failed: failed.length,
       skipped,
       failures: failed.length > 0 ? failed : undefined,
