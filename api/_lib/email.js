@@ -174,6 +174,23 @@ export function isNonEU(city) {
   return false;
 }
 
+// ── Camperdays per-country Awin programme ──
+// Route each subscriber to their own country's Camperdays programme (joined on
+// Awin account 2818714). NL/DE pay far more per click than UK. Anything that
+// isn't NL/DE/FR/ES (incl. city='any') goes to the English UK site.
+const CAMPERDAYS_MARKETS = {
+  nl: { awinmid: 52891, site: 'https://www.camperdays.nl' },
+  de: { awinmid: 52889, site: 'https://www.camperdays.de' },
+  fr: { awinmid: 52893, site: 'https://www.camperdays.fr' },
+  es: { awinmid: 52113, site: 'https://www.camperdays.es' },
+  uk: { awinmid: 52885, site: 'https://www.camperdays.co.uk' },
+};
+
+export function camperdaysUrl(city) {
+  const m = CAMPERDAYS_MARKETS[detectLanguage(city)] || CAMPERDAYS_MARKETS.uk;
+  return `https://www.awin1.com/cread.php?awinmid=${m.awinmid}&awinaffid=2818714&ued=${encodeURIComponent(m.site)}`;
+}
+
 // ── Bilingual Translations ──
 const TRANSLATIONS = {
   de: {
@@ -446,12 +463,12 @@ export function buildDealAlertEmail(subscriber, deals) {
 
   // Camperdays upsell
   const camperCity = hasCity ? cityDisplay.toLowerCase() : '';
-  const camperdaysUrl = 'https://www.awin1.com/cread.php?awinmid=52885&awinaffid=2818714&ued=' + encodeURIComponent('https://www.camperdays.com');
+  const camperdaysLink = camperdaysUrl(city);
   enContent += `<hr class="divider">\n`;
   enContent += `<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:16px;margin:12px 0;text-align:center">
   <p style="font-size:14px;font-weight:600;color:#1f2937;margin:0 0 8px">🚐 Want a campervan on your own schedule?</p>
   <p style="font-size:13px;color:#6b7280;margin:0 0 12px">Camperdays compares 30+ rental companies — from €29/day${hasCity ? ' in ' + cityDisplay : ''}.</p>
-  <a href="${camperdaysUrl}" style="display:inline-block;background:#2d6a4f;color:#fff;padding:10px 24px;border-radius:6px;text-decoration:none;font-size:13px;font-weight:600">Compare campervan rentals →</a>
+  <a href="${camperdaysLink}" style="display:inline-block;background:#2d6a4f;color:#fff;padding:10px 24px;border-radius:6px;text-decoration:none;font-size:13px;font-weight:600">Compare campervan rentals →</a>
 </div>\n`;
 
   // Local language
@@ -512,7 +529,7 @@ export function buildDigestEmail(subscriber, deals, stats) {
   content += '<div class="tip">🎯 Want alerts for a specific city instead of the weekly overview? Just reply with your departure city and rough dates — I\'ll set it up for you!</div>\n';
 
   // Camperdays upsell
-  const camperdaysDigestUrl = 'https://www.awin1.com/cread.php?awinmid=52885&awinaffid=2818714&ued=' + encodeURIComponent('https://www.camperdays.com');
+  const camperdaysDigestUrl = camperdaysUrl(subscriber.city);
   content += `<hr class="divider">\n`;
   content += `<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:16px;margin:12px 0;text-align:center">
   <p style="font-size:14px;font-weight:600;color:#1f2937;margin:0 0 8px">🚐 Want a campervan on your own schedule?</p>
