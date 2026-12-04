@@ -437,7 +437,7 @@ export function buildDealAlertEmail(subscriber, deals) {
     const fromCity = deals[0]?.from || cityDisplay || '';
     const toCity = deals[0]?.to || '';
     const europcarDest = fromCity.toLowerCase().replace(/\s+/g, '-');
-    const europcarUrl = `https://www.awin1.com/cread.php?awinmid=7629&awinaffid=1795498&ued=${encodeURIComponent('https://www.europcar.it/it-it/p/offerte/noleggio-internazionale')}`;
+    const europcarUrl = `https://www.awin1.com/cread.php?awinmid=7629&awinaffid=2818714&ued=${encodeURIComponent('https://www.europcar.it/it-it/p/offerte/noleggio-internazionale')}`;
     enContent += `<p style="font-size:12px;color:#6b7280;font-style:italic;margin:8px 0 0;text-align:center">
   🚗 <em>Need transport to ${fromCity || 'your pickup city'}${toCity ? ` or onward from ${toCity}` : ''}?
   <a href="${europcarUrl}" style="color:#6b7280">Europcar has 20% off international rentals until 17 May.</a></em>
@@ -446,7 +446,7 @@ export function buildDealAlertEmail(subscriber, deals) {
 
   // Camperdays upsell
   const camperCity = hasCity ? cityDisplay.toLowerCase() : '';
-  const camperdaysUrl = 'https://www.awin1.com/cread.php?awinmid=52885&awinaffid=1795498&ued=' + encodeURIComponent('https://www.camperdays.com');
+  const camperdaysUrl = 'https://www.awin1.com/cread.php?awinmid=52885&awinaffid=2818714&ued=' + encodeURIComponent('https://www.camperdays.com');
   enContent += `<hr class="divider">\n`;
   enContent += `<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:16px;margin:12px 0;text-align:center">
   <p style="font-size:14px;font-weight:600;color:#1f2937;margin:0 0 8px">🚐 Want a campervan on your own schedule?</p>
@@ -512,7 +512,7 @@ export function buildDigestEmail(subscriber, deals, stats) {
   content += '<div class="tip">🎯 Want alerts for a specific city instead of the weekly overview? Just reply with your departure city and rough dates — I\'ll set it up for you!</div>\n';
 
   // Camperdays upsell
-  const camperdaysDigestUrl = 'https://www.awin1.com/cread.php?awinmid=52885&awinaffid=1795498&ued=' + encodeURIComponent('https://www.camperdays.com');
+  const camperdaysDigestUrl = 'https://www.awin1.com/cread.php?awinmid=52885&awinaffid=2818714&ued=' + encodeURIComponent('https://www.camperdays.com');
   content += `<hr class="divider">\n`;
   content += `<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:16px;margin:12px 0;text-align:center">
   <p style="font-size:14px;font-weight:600;color:#1f2937;margin:0 0 8px">🚐 Want a campervan on your own schedule?</p>
