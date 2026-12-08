@@ -1,6 +1,7 @@
 // Movacamper Email Helper — Resend API
 // Shared module for welcome emails, deal alerts, and broadcasts
 
+import { sponsorBlockHtml } from './sponsor.js';
 import { createHmac } from 'crypto';
 import { buildImoovaUrl } from './search-core.js';
 
@@ -461,6 +462,9 @@ export function buildDealAlertEmail(subscriber, deals) {
 </p>\n`;
   }
 
+  // Paid sponsor slot (empty unless SPONSOR_SLOT is set)
+  enContent += sponsorBlockHtml('deal-alert');
+
   // Camperdays upsell
   const camperCity = hasCity ? cityDisplay.toLowerCase() : '';
   const camperdaysLink = camperdaysUrl(city);
@@ -527,6 +531,9 @@ export function buildDigestEmail(subscriber, deals, stats) {
   }
 
   content += '<div class="tip">🎯 Want alerts for a specific city instead of the weekly overview? Just reply with your departure city and rough dates — I\'ll set it up for you!</div>\n';
+
+  // Paid sponsor slot (empty unless SPONSOR_SLOT is set)
+  content += sponsorBlockHtml('weekly-digest');
 
   // Camperdays upsell
   const camperdaysDigestUrl = camperdaysUrl(subscriber.city);
