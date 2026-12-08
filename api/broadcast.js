@@ -14,6 +14,7 @@
 
 import { createHash } from 'node:crypto';
 import { sendEmail, getUnsubUrl, detectLanguage, reserveDailyEmailSlot, releaseDailyEmailSlot } from './_lib/email.js';
+import { FAVOUR_CAMPAIGN, FAVOUR_SUBJECTS, pickFavourVariant, buildFavourEmail } from './_lib/imoova-favour.js';
 
 const TEST_RECIPIENT = 'frank@movacamper.com';
 
@@ -93,7 +94,51 @@ const CAMPAIGNS = {
     cronDays: ['2026-11-16', '2026-11-17', '2026-11-18'],
     build: (sub) => buildBlackWeekEmail(sub),
   },
+  // Imoova "favour" ask (dec 2026, Frank's call 8 Dec). A/B test: variant per
+  // subscriber from a hash of their email; clicks counted by /api/go.
+  // dailyLimit keeps it to 40/day so deal alerts still fit under the shared
+  // 95/day Resend cap, and spreads the test over ~7 days. Fire the send once a
+  // day (manually or scheduled); dedupe skips everyone who already got it.
+  // Refuses to send while IMOOVA_AFF_URL is not set.
+  [FAVOUR_CAMPAIGN]: {
+    subject: FAVOUR_SUBJECTS.A,
+    fromName: 'Frank from Movacamper',
+    validFrom: '2026-12-08',
+    validUntil: '2027-01-31',
+    useDailyCap: true,
+    dailyLimit: 40,
+    requiresEnv: 'IMOOVA_AFF_URL',
+    variant: (sub) => pickFavourVariant(sub.email),
+    subjectFor: (v) => FAVOUR_SUBJECTS[v] || FAVOUR_SUBJECTS.A,
+    build: (sub, v) => buildFavourEmail(sub, v),
+  },
 };
+
+// Variant + subject + html for one subscriber (campaigns without variants → '-').
+function render(config, sub, forced) {
+  const v = config.variant ? (forced && /^[A-Z]$/.test(forced) ? forced : config.variant(sub)) : null;
+  return {
+    variant: v,
+    subject: config.subjectFor ? config.subjectFor(v) : config.subject,
+    html: config.build(sub, v),
+  };
+}
+
+// Per-campaign daily limit (on top of the shared bulk cap).
+async function reserveCampaignSlot(redis, campaignId, limit) {
+  if (!limit) return true;
+  const key = `broadcast:daily:${campaignId}:${new Date().toISOString().slice(0, 10)}`;
+  try {
+    const n = await redis.incr(key);
+    if (n === 1) await redis.expire(key, 2 * 24 * 3600);
+    if (n > limit) { await redis.decr(key); return false; }
+    return true;
+  } catch { return false; }
+}
+async function releaseCampaignSlot(redis, campaignId, limit) {
+  if (!limit) return;
+  try { await redis.decr(`broadcast:daily:${campaignId}:${new Date().toISOString().slice(0, 10)}`); } catch { /* best-effort */ }
+}
 
 // ─── Camperdays Black Week (nov 2026) ───
 // Per-country Awin programme + site + code. Subscriber country is derived from
@@ -470,10 +515,11 @@ export default async function handler(req, res) {
   // ─── PREVIEW MODE ───
   if (mode === 'preview') {
     const previewSub = { email: TEST_RECIPIENT, city: req.query.city || 'munich' };
-    const html = config.build(previewSub);
+    const r0 = render(config, previewSub, req.query.variant);
+    const html = r0.html;
     const result = await sendEmail({
       to: TEST_RECIPIENT,
-      subject: `[PREVIEW] ${config.subject}`,
+      subject: `[PREVIEW${r0.variant ? ' ' + r0.variant : ''}] ${r0.subject}`,
       html,
       fromName: config.fromName,
     });
@@ -485,8 +531,37 @@ export default async function handler(req, res) {
       messageId: result.messageId || null,
       reason: result.reason || null,
       fromName: config.fromName,
-      subject: config.subject,
+      subject: r0.subject,
+      variant: r0.variant,
     });
+  }
+
+  // ─── RESULTS (A/B stats) ───
+  if (mode === 'results') {
+    const redis = await getStore();
+    if (!redis) return res.status(500).json({ error: 'Redis unavailable' });
+    const sentBy = {};
+    const logRaw = await redis.lrange('email:broadcast-log', 0, 499).catch(() => []);
+    (logRaw || []).forEach(entry => {
+      try {
+        const e = typeof entry === 'string' ? JSON.parse(entry) : entry;
+        if (e && e.campaign === campaignId) sentBy[e.variant || '-'] = (sentBy[e.variant || '-'] || 0) + 1;
+      } catch { /* skip */ }
+    });
+    const clicks = (await redis.hgetall(`clicks:${campaignId}`).catch(() => null)) || {};
+    const variants = {};
+    for (const v of new Set([...Object.keys(sentBy), ...Object.keys(clicks)])) {
+      const unique = await redis.scard(`clicks:${campaignId}:${v}:refs`).catch(() => 0);
+      const sent = sentBy[v] || 0;
+      variants[v] = {
+        subject: config.subjectFor ? config.subjectFor(v) : config.subject,
+        sent,
+        clicks: Number(clicks[v] || 0),
+        uniqueClickers: unique,
+        clickRate: sent ? `${((unique / sent) * 100).toFixed(1)}%` : null,
+      };
+    }
+    return res.status(200).json({ ok: true, campaign: campaignId, variants });
   }
 
   // ─── SEND MODE ───
@@ -509,6 +584,10 @@ export default async function handler(req, res) {
     }
     if (config.validUntil && today > config.validUntil) {
       return res.status(400).json({ error: `Campaign expired on ${config.validUntil}` });
+    }
+
+    if (config.requiresEnv && !process.env[config.requiresEnv]) {
+      return res.status(400).json({ error: `${config.requiresEnv} is not set; refusing to send.` });
     }
 
     const redis = await getStore();
@@ -578,22 +657,31 @@ export default async function handler(req, res) {
         // Shared 95/day bulk cap (Resend free tier). Over the cap → deferred;
         // just re-run the send on a later day, the broadcast-log dedupe skips
         // everyone who already got it.
+        if (!(await reserveCampaignSlot(redis, campaignId, config.dailyLimit))) {
+          return { email: sub.email, sent: false, deferred: true, reason: 'campaign daily limit reached' };
+        }
         if (config.useDailyCap && !(await reserveDailyEmailSlot(redis))) {
+          await releaseCampaignSlot(redis, campaignId, config.dailyLimit);
           return { email: sub.email, sent: false, deferred: true, reason: 'daily cap reached' };
         }
+        let rendered = null;
         try {
-          const html = config.build(sub);
+          rendered = render(config, sub);
           const r = await sendEmail({
             to: sub.email,
-            subject: config.subject,
-            html,
+            subject: rendered.subject,
+            html: rendered.html,
             fromName: config.fromName,
           });
-          if (!r.sent && config.useDailyCap) await releaseDailyEmailSlot(redis);
+          if (!r.sent) {
+            if (config.useDailyCap) await releaseDailyEmailSlot(redis);
+            await releaseCampaignSlot(redis, campaignId, config.dailyLimit);
+          }
           if (r.sent) {
             const entry = JSON.stringify({
               email: sub.email,
               campaign: campaignId,
+              variant: rendered.variant || undefined,
               ts: new Date().toISOString(),
               messageId: r.messageId,
             });
@@ -603,6 +691,7 @@ export default async function handler(req, res) {
           return { email: sub.email, sent: false, reason: r.reason };
         } catch (err) {
           if (config.useDailyCap) await releaseDailyEmailSlot(redis);
+          await releaseCampaignSlot(redis, campaignId, config.dailyLimit);
           return { email: sub.email, sent: false, reason: err.message };
         }
       }));
@@ -644,6 +733,7 @@ export default async function handler(req, res) {
     modes: {
       preview: `GET /api/broadcast?token=${token}&campaign=${campaignId}&mode=preview&city=munich`,
       send: `POST /api/broadcast?token=${token}&campaign=${campaignId}&mode=send&confirm=true`,
+      results: `GET /api/broadcast?token=${token}&campaign=${campaignId}&mode=results`,
     },
   });
 }
