@@ -400,7 +400,7 @@ Picking up a campervan in one city and dropping it off in another sounds simple 
     fetch('/api/track', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ page: location.pathname, referrer: document.referrer || null }),
+      body: JSON.stringify({ page: location.pathname, referrer: document.referrer || null, utm_source: new URLSearchParams(location.search).get('utm_source') }),
       keepalive: true,
     }).catch(function() {});
   } catch(e) {}

@@ -72,6 +72,14 @@ function cleanField(value, maxLen = 200) {
   return out.trim();
 }
 
+// utm_source → a referrer-like source key (e.g. "chatgpt.com"). Only a tight
+// charset is accepted because the value becomes a Redis hash field that the
+// dashboard renders.
+function cleanUtmSource(value) {
+  const v = cleanField(value, 60).toLowerCase().replace(/^www\./, '');
+  return /^[a-z0-9][a-z0-9._-]*$/.test(v) ? v : '';
+}
+
 // Simple hash for visitor fingerprint (no PII stored)
 function hashVisitor(ip, ua) {
   let hash = 0;
@@ -97,7 +105,8 @@ export default async function handler(req, res) {
 
   const body = req.body || {};
   const page = cleanField(body.page);
-  const referrer = body.referrer;
+  const referrer = typeof body.referrer === 'string' ? body.referrer : null;
+  const utmSource = cleanUtmSource(body.utm_source);
   const event = body.event;
   const city = cleanField(body.city, 80);
   const source = body.source;
@@ -120,12 +129,19 @@ export default async function handler(req, res) {
   // Separate from the pageview referrer block below on purpose: that one counts
   // every pageview, this one only counts deal interactions, so mixing them would
   // double-count against the AI-referral visitor-share denominator.
+  //
+  // Falls back to utm_source when there is no external referrer: AI chat apps
+  // (ChatGPT since the GPT-6 rollout, Oct 2026) open links with noreferrer, so
+  // document.referrer is empty and the visit only identifies itself via
+  // ?utm_source=chatgpt.com. Without this fallback all AI traffic lands in
+  // 'direct' and the AI-referral share reads 0%.
   let dealRefDomain = null;
   if (referrer && referrer !== '' && !referrer.includes(ownDomain)) {
     try {
       dealRefDomain = new URL(referrer).hostname.replace(/^www\./, '');
     } catch (e) { /* malformed referrer, skip */ }
   }
+  if (!dealRefDomain && utmSource) dealRefDomain = utmSource;
 
   try {
     // TTL for all keys: 90 days — MUST be defined before any reference below.
@@ -148,16 +164,14 @@ export default async function handler(req, res) {
     }
 
     // Referrer breakdown
-    if (referrer && referrer !== '' && !referrer.includes(ownDomain)) {
-      // Extract domain from referrer
-      try {
-        const refDomain = new URL(referrer).hostname.replace('www.', '');
-        pipe.hincrby(`${pre}stats:ref:${date}`, refDomain, 1);
-      } catch (e) {
-        pipe.hincrby(`${pre}stats:ref:${date}`, 'direct', 1);
+    if (!(referrer && referrer.includes(ownDomain))) {
+      let refDomain = null;
+      if (referrer) {
+        try { refDomain = new URL(referrer).hostname.replace(/^www\./, ''); } catch (e) { /* malformed → direct */ }
       }
-    } else if (!referrer) {
-      pipe.hincrby(`${pre}stats:ref:${date}`, 'direct', 1);
+      // No usable external referrer → fall back to utm_source (see dealRefDomain above)
+      if (!refDomain && utmSource) refDomain = utmSource;
+      pipe.hincrby(`${pre}stats:ref:${date}`, refDomain || 'direct', 1);
     }
 
     // Custom events (allow-listed only to prevent arbitrary Redis keys)

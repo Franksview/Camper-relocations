@@ -5245,10 +5245,22 @@ function scrollToSearch() {
     } catch(e) {}
   }
 
+  // utm_source of the landing URL. AI chat apps (ChatGPT) open links without a
+  // referrer but tag them ?utm_source=chatgpt.com — this is the only way to tell
+  // that traffic apart from 'direct'. Kept in sessionStorage so later events in
+  // the same session (deal_view/deal_click) are attributed to it too.
+  var utmSource = null;
+  try {
+    utmSource = new URLSearchParams(location.search).get('utm_source');
+    if (utmSource) sessionStorage.setItem('mc_utm_source', utmSource);
+    else utmSource = sessionStorage.getItem('mc_utm_source');
+  } catch(e) {}
+
   // Track pageview on load
   track({
     page: location.pathname || '/',
     referrer: document.referrer || null,
+    utm_source: utmSource,
   });
 
   // Expose for search and subscribe events. Referrer is only available once
@@ -5256,7 +5268,7 @@ function scrollToSearch() {
   // so deal_click/deal_view can be attributed back to the referrer domain
   // (feeds per-referrer CTR, EXP-026 part 2).
   window._mcTrack = function(event, extra) {
-    track({ page: location.pathname, event: event, referrer: document.referrer || null, ...extra });
+    track({ page: location.pathname, event: event, referrer: document.referrer || null, utm_source: utmSource, ...extra });
   };
 })();
 </script>

@@ -50,7 +50,10 @@ export default async function handler(req, res) {
       if (ai14Res.ok) {
         const ai14 = await ai14Res.json();
         const totalVisitors = ai14.totals?.visitors || 0;
-        const AI_CHAT_KEYWORDS = ['chatgpt', 'openai', 'perplexity', 'claude', 'anthropic'];
+        // Matched against referrer domains AND utm_source values (api/track.js falls
+        // back to utm_source when an AI app strips the referrer, e.g. ChatGPT).
+        const AI_CHAT_KEYWORDS = ['chatgpt', 'openai', 'perplexity', 'claude', 'anthropic',
+          'copilot', 'gemini', 'mistral', 'deepseek', 'grok', 'meta.ai'];
         const isAiChat = r => AI_CHAT_KEYWORDS.some(k => (r.source || '').toLowerCase().includes(k));
         const bingCount = (ai14.top_referrers || [])
           .filter(r => (r.source || '').toLowerCase().includes('bing'))
@@ -337,7 +340,7 @@ export default async function handler(req, res) {
     ${aiReferral.enoughData ? `
     <table width="100%" cellpadding="0" cellspacing="0">
       <tr>
-        <td style="color:#94a3b8;font-size:12px">ChatGPT / Perplexity / Claude share of visitors</td>
+        <td style="color:#94a3b8;font-size:12px">ChatGPT / Perplexity / Claude / Copilot / Gemini share of visitors</td>
         <td style="text-align:right;color:#fff;font-weight:700;font-size:16px">${aiReferral.pct}%</td>
       </tr>
       ${aiCtr && aiCtr.enoughData ? `
