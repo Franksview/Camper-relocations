@@ -3238,16 +3238,36 @@ function buildImoovaUrl(rawUrl, medium, campaign) {
   } catch(e) { return rawUrl; }
 }
 
+// Camperdays has one Awin programme per country. Pick it from the visitor's
+// browser language; everyone else gets the English site.
+const CAMPERDAYS_MARKETS = {
+  nl: { mid: 52891, site: 'https://www.camperdays.nl' },
+  de: { mid: 52889, site: 'https://www.camperdays.de' },
+  fr: { mid: 52893, site: 'https://www.camperdays.fr' },
+  es: { mid: 52113, site: 'https://www.camperdays.es' },
+  en: { mid: 52885, site: 'https://www.camperdays.com' },
+};
+// Awin Europcar programmes, by browser language. Route deep links do not work, and
+// BE is the only one of these sites we checked that has an English version.
+const EUROPCAR_MARKETS = {
+  fr: { mid: 7418, site: 'https://www.europcar.fr' },
+  it: { mid: 7629, site: 'https://www.europcar.it' },
+  nl: { mid: 8420, site: 'https://www.europcar.be/nl-be' },
+  en: { mid: 8420, site: 'https://www.europcar.be/en-be' },
+};
+const browserLang = () => (navigator.language || 'en').slice(0, 2).toLowerCase();
+const awinUrl = (mid, site) => `https://www.awin1.com/cread.php?awinmid=${mid}&awinaffid=2818714&ued=${encodeURIComponent(site)}`;
+
 const AFFILIATE_LINKS = {
   trainline: (from, to) => `https://www.thetrainline.com/book/results?origin=${encodeURIComponent(from)}&destination=${encodeURIComponent(to)}`,  // → add Partnerize tracking
-  europcar: (from, to) => `https://www.awin1.com/cread.php?awinmid=7629&awinaffid=2818714&ued=${encodeURIComponent('https://www.europcar.it/it-it/noleggio-auto/' + from.toLowerCase().replace(/\s+/g,'-') + '/' + to.toLowerCase().replace(/\s+/g,'-'))}`,  // Awin Europcar IT — 6% commissie
+  europcar: () => { const m = EUROPCAR_MARKETS[browserLang()] || EUROPCAR_MARKETS.en; return awinUrl(m.mid, m.site); },
   flixbus:   (from, to) => `https://global.flixbus.com/bus-routes/bus-${from.toLowerCase().replace(/\s+/g,'-')}-${to.toLowerCase().replace(/\s+/g,'-')}`,  // → add Awin tracking
   kiwi:      (from, to) => getKiwiUrl(from, to),                    // → wrap with Travelpayouts shmarker after signup
   blablacar: (from, to) => `https://www.blablacar.com/search?fn=${encodeURIComponent(from)}&tn=${encodeURIComponent(to)}`, // → add Travelpayouts tracking
   nightjet:  (from, to) => `https://www.nightjet.com/en/`,          // → Trainline affiliate for booking
   euroSleeper: (from, to) => `https://www.europeansleeper.eu/en`,
-  camperdays: (city) => `https://www.awin1.com/cread.php?awinmid=52885&awinaffid=2818714&ued=${encodeURIComponent('https://www.camperdays.com')}`,  // Awin affiliate — homepage (search?location= returns 404)
-  bestcamper: (city) => `https://www.awin1.com/cread.php?awinmid=116447&awinaffid=2818714&ued=${encodeURIComponent('https://www.bestcamper.de/wohnmobile-mieten/' + city.toLowerCase().replace(/\s+/g,'-') + '/')}`,  // Awin — 3% commissie, approved 11 mei 2026
+  camperdays: () => { const m = CAMPERDAYS_MARKETS[browserLang()] || CAMPERDAYS_MARKETS.en; return awinUrl(m.mid, m.site); },
+  bestcamper: () => awinUrl(116447, 'https://www.bestcamper.de/'),  // Awin, 3%. Homepage: city pages need German slugs, English ones 404
   // Movacar: €12/lead via Adcell. Replace ADCELL_MOVACAR_BID with bid= value from Adcell program details once approved.
   // Format: https://t.adcell.com/click.php?bid=ADCELL_MOVACAR_BID&link=DESTINATION_URL
   movacar:   (from, to) => {
@@ -3266,57 +3286,9 @@ const AFFILIATE_LINKS = {
   donkeyrepublic: (city) => `https://www.donkey.bike/cities/${encodeURIComponent(city.toLowerCase().replace(/\s+/g,'-'))}/`,
   // ─── GAP DAY: Accommodation ───
   priceline:    (city) => `https://www.jdoqocy.com/click-101710044-12090567?url=${encodeURIComponent('https://www.priceline.com/hotel-deals/' + city.toLowerCase().replace(/\s+/g, '-') + '-hotels')}`,
-  // Hostelworld: 18-22% commission. Replace HW_AFFILIATE_ID with your Impact/Hostelworld publisher ID.
-  // Affiliate URL: https://www.hostelworld.com/st/hostels/{city}/?affiliate={id}&source=affiliates
-  hostelworld:  (city) => {
-    const slug = city.toLowerCase().replace(/\s+/g, '-');
-    const HW_AFFILIATE_ID = null; // TODO: fill in after Hostelworld approval (Impact publisher ID)
-    const base = `https://www.hostelworld.com/st/hostels/${encodeURIComponent(slug)}/`;
-    return HW_AFFILIATE_ID ? `${base}?affiliate=${HW_AFFILIATE_ID}&source=affiliates` : base;
-  },
-  // Booking.com via CJ — approved 12 jun 2026 (FranksView publisher).
-  // 6 regional programs approved, each with own advertiser ID. We pick the
-  // matching regional program based on the searched city and fall back to
-  // Private EMEA (4347392) as catch-all for everything else (UK/FR/BENELUX
-  // applications were declined but Private EMEA covers those countries too).
-  // Commission rates: 4% completed stays across all programs.
-  booking: (city) => {
-    const slug = encodeURIComponent(city);
-    const c = (city || '').toLowerCase().trim();
-    // Region → advertiser ID mapping (CJ Advertisers screen, juni 13 2026)
-    const REGIONS = {
-      dach:  '4297289',  // Booking.com DACH (DE/AT/CH)
-      es:    '4347393',  // Booking.com ES
-      it:    '4347401',  // Booking.com IT
-      nor:   '5095558',  // Booking.com Nordics
-      cee:   '5096493',  // Booking.com Central & Eastern Europe
-      emea:  '4347392',  // Booking.com Private EMEA — catch-all
-    };
-    const CITY_TO_REGION = {
-      // DACH
-      munich:'dach', berlin:'dach', hamburg:'dach', frankfurt:'dach', dusseldorf:'dach',
-      cologne:'dach', stuttgart:'dach', leipzig:'dach', dresden:'dach', nuremberg:'dach',
-      bremen:'dach', hannover:'dach', vienna:'dach', salzburg:'dach', innsbruck:'dach',
-      graz:'dach', zurich:'dach', geneva:'dach', bern:'dach', basel:'dach', lucerne:'dach',
-      // ES
-      madrid:'es', barcelona:'es', valencia:'es', seville:'es', malaga:'es', bilbao:'es',
-      alicante:'es', granada:'es', palma:'es', zaragoza:'es', cordoba:'es', murcia:'es',
-      // IT
-      rome:'it', milan:'it', florence:'it', venice:'it', naples:'it', turin:'it',
-      bologna:'it', palermo:'it', verona:'it', genoa:'it', bari:'it', catania:'it', pisa:'it',
-      // Nordics
-      copenhagen:'nor', stockholm:'nor', oslo:'nor', helsinki:'nor', gothenburg:'nor',
-      malmo:'nor', tromso:'nor', bergen:'nor', reykjavik:'nor', aarhus:'nor', trondheim:'nor',
-      // Central & Eastern Europe
-      prague:'cee', warsaw:'cee', budapest:'cee', krakow:'cee', bucharest:'cee', sofia:'cee',
-      ljubljana:'cee', bratislava:'cee', riga:'cee', tallinn:'cee', vilnius:'cee',
-      zagreb:'cee', belgrade:'cee', dubrovnik:'cee', split:'cee', wroclaw:'cee', gdansk:'cee',
-    };
-    const regionKey = CITY_TO_REGION[c] || 'emea';
-    const advertiserId = REGIONS[regionKey];
-    const dest = `https://www.booking.com/searchresults.html?ss=${slug}`;
-    return `https://www.jdoqocy.com/click-101710044-${advertiserId}?url=${encodeURIComponent(dest)}`;
-  },
+  // Booking.com via CJ (publisher 101710044). The number after it is a CJ *link*
+  // id, not an advertiser id: advertiser ids give a CJ 404 and track nothing.
+  booking: (city) => `https://www.jdoqocy.com/click-101710044-15734870?url=${encodeURIComponent('https://www.booking.com/searchresults.html?ss=' + encodeURIComponent(city || ''))}`,
   airbnb:       (city) => `https://www.airbnb.com/s/${encodeURIComponent(city)}/homes`,
   // ─── GAP DAY: Explore ───
   googlemaps:   (city) => `https://www.google.com/maps/search/things+to+do+in+${encodeURIComponent(city)}/`,
@@ -3356,7 +3328,7 @@ function renderDestinationBridge(dealDestination, finalDestination) {
           <span class="transport-icon">🚗</span>
           <div class="transport-info">
             <div class="transport-name">Rent a car · Europcar</div>
-            <div class="transport-detail">One-way from ${from} to ${to}</div>
+            <div class="transport-detail">Check one-way options from ${from}</div>
           </div>
           <span class="transport-price">Check prices</span>
         </a>
@@ -3496,9 +3468,6 @@ function renderDeadEndChooser(citySlug, cityLabel, nearestHubSlug) {
           <div style="font-weight:700;font-size:1em;margin-bottom:4px">🌆 Stay in ${cityLabel}</div>
           <p style="font-size:0.82em;color:#6b7280;margin:0 0 10px">Wrap up your trip here. Stays + things to do:</p>
           <div style="display:flex;flex-direction:column;gap:6px">
-            <a href="${AFFILIATE_LINKS.hostelworld(citySlug)}" target="_blank" rel="noopener" onclick="${trackAlt('hostelworld')}" style="display:flex;align-items:center;gap:8px;padding:8px 10px;background:#fff;border:1px solid #e5e7eb;border-radius:8px;text-decoration:none;color:var(--ink);font-size:0.85em">
-              <span>🛏️</span><span><strong>Hostels</strong> · from €15/night</span>
-            </a>
             <a href="${AFFILIATE_LINKS.booking(citySlug)}" target="_blank" rel="noopener" onclick="${trackAlt('booking')}" style="display:flex;align-items:center;gap:8px;padding:8px 10px;background:#fff;border:1px solid #e5e7eb;border-radius:8px;text-decoration:none;color:var(--ink);font-size:0.85em">
               <span>🏨</span><span><strong>Hotels</strong> · Booking.com</span>
             </a>
@@ -4519,15 +4488,7 @@ function renderResults(data) {
               <span class="alt-icon">🏕️</span>
               <div class="alt-info">
                 <strong>Campervan rentals DE</strong>
-                <small>Bestcamper · ${cityDisplay}</small>
-              </div>
-              <span class="alt-arrow">&rarr;</span>
-            </a>
-            <a href="${AFFILIATE_LINKS.hostelworld(citySlug)}" target="_blank" rel="noopener" class="alt-card" onclick="if(window._mcTrack)window._mcTrack('alt_click',{provider:'hostelworld',from:'${citySafe}'})">
-              <span class="alt-icon">🏨</span>
-              <div class="alt-info">
-                <strong>Book a hostel</strong>
-                <small>Hostelworld · from €15/night</small>
+                <small>Bestcamper · price comparison</small>
               </div>
               <span class="alt-arrow">&rarr;</span>
             </a>
@@ -4908,21 +4869,21 @@ function renderAccommodationUpsell(city) {
   const cityDisplay = escapeHtml(displayCity(city));
   return `
     <div class="accommodation-upsell">
-      <a href="${safeUrl(AFFILIATE_LINKS.hostelworld(city))}" target="_blank" rel="noopener"
-         onclick="if(window._mcTrack)window._mcTrack('alt_click',{provider:'hostelworld',from:'${citySafe}',placement:'after_results'})">
-        <span class="upsell-icon">🏨</span>
+      <a href="${safeUrl(AFFILIATE_LINKS.camperdays())}" target="_blank" rel="noopener"
+         onclick="if(window._mcTrack)window._mcTrack('alt_click',{provider:'camperdays',from:'${citySafe}',placement:'after_results'})">
+        <span class="upsell-icon">🚐</span>
         <div class="upsell-text">
-          <strong>Need a place to stay in ${cityDisplay}?</strong>
-          <small>Hostels from €15/night · Hostelworld</small>
+          <strong>Dates or route don't fit?</strong>
+          <small>Compare regular camper rentals · Camperdays</small>
         </div>
         <span class="upsell-arrow">&rarr;</span>
       </a>
       <a href="${safeUrl(AFFILIATE_LINKS.booking(city))}" target="_blank" rel="noopener"
          onclick="if(window._mcTrack)window._mcTrack('alt_click',{provider:'booking',from:'${citySafe}',placement:'after_results'})">
-        <span class="upsell-icon">🏩</span>
+        <span class="upsell-icon">🏨</span>
         <div class="upsell-text">
-          <strong>Prefer a hotel?</strong>
-          <small>Hotels in ${cityDisplay} · Booking.com</small>
+          <strong>Need a place to stay in ${cityDisplay}?</strong>
+          <small>Hotels, hostels and apartments · Booking.com</small>
         </div>
         <span class="upsell-arrow">&rarr;</span>
       </a>
@@ -5057,7 +5018,7 @@ function renderTrip() {
             ${gap.days > 1 ? `<div class="gap-options" style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(0,0,0,0.06);">
               <a href="${AFFILIATE_LINKS.donkeyrepublic(mismatchCity)}" target="_blank" rel="noopener" class="gap-option">&#128690; Bike ${mismatchCity}</a>
               <a href="${AFFILIATE_LINKS.guruwalk(mismatchCity)}" target="_blank" rel="noopener" class="gap-option">&#128694; Walking tour</a>
-              <a href="${AFFILIATE_LINKS.hostelworld(mismatchCity)}" target="_blank" rel="noopener" class="gap-option">&#127978; Stay in ${mismatchCity}</a>
+              <a href="${AFFILIATE_LINKS.booking(mismatchCity)}" target="_blank" rel="noopener" class="gap-option">&#127978; Stay in ${mismatchCity}</a>
             </div>` : ''}
             <div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(0,0,0,0.06);">
               <form class="empty-notify-form" onsubmit="submitAlert(event, '${gap.fromCity}')" style="display:flex;gap:8px;align-items:center;">
@@ -5085,7 +5046,6 @@ function renderTrip() {
             <div class="gap-options" style="margin-top:4px;">
               <a href="${AFFILIATE_LINKS.priceline(gapCity)}" target="_blank" rel="noopener" class="gap-option">&#127968; Priceline — up to 60% off</a>
               <a href="${AFFILIATE_LINKS.camperdays(gapCity)}" target="_blank" rel="noopener" class="gap-option">&#128656; Camperdays — rent a camper</a>
-              <a href="${AFFILIATE_LINKS.hostelworld(gapCity)}" target="_blank" rel="noopener" class="gap-option">&#127978; Hostelworld</a>
               <a href="${AFFILIATE_LINKS.booking(gapCity)}" target="_blank" rel="noopener" class="gap-option">&#127968; Booking.com</a>
               <a href="${AFFILIATE_LINKS.airbnb(gapCity)}" target="_blank" rel="noopener" class="gap-option">&#128716;&#65039; Airbnb</a>
             </div>
@@ -5105,7 +5065,6 @@ function renderTrip() {
               <a href="${AFFILIATE_LINKS.getyourguide(unknownCity)}" target="_blank" rel="noopener" class="gap-option">&#127903;&#65039; Local experiences</a>
               <a href="${AFFILIATE_LINKS.priceline(unknownCity)}" target="_blank" rel="noopener" class="gap-option">&#127968; Priceline — up to 60% off</a>
               <a href="${AFFILIATE_LINKS.camperdays(unknownCity)}" target="_blank" rel="noopener" class="gap-option">&#128656; Camperdays — rent a camper</a>
-              <a href="${AFFILIATE_LINKS.hostelworld(unknownCity)}" target="_blank" rel="noopener" class="gap-option">&#127978; Hostelworld</a>
               <a href="${AFFILIATE_LINKS.booking(unknownCity)}" target="_blank" rel="noopener" class="gap-option">&#127968; Booking.com</a>
             </div>`}
           </div>
