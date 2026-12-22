@@ -3258,6 +3258,16 @@ const EUROPCAR_MARKETS = {
 const browserLang = () => (navigator.language || 'en').slice(0, 2).toLowerCase();
 const awinUrl = (mid, site) => `https://www.awin1.com/cread.php?awinmid=${mid}&awinaffid=2818714&ued=${encodeURIComponent(site)}`;
 
+// Booking.com has one CJ programme per market, each with its own evergreen link
+// id. Languages without a joined programme (nl, en, fr) use the international one.
+const BOOKING_LINKS = {
+  de: 15734849,
+  es: 15734352, pt: 15734352,
+  it: 15734767,
+  da: 15734870, sv: 15734870, no: 15734870, nb: 15734870, fi: 15734870,
+  cs: 15735418, pl: 15735418, hu: 15735418, ro: 15735418, bg: 15735418, sk: 15735418, sl: 15735418, hr: 15735418,
+  intl: 15734197,
+};
 const AFFILIATE_LINKS = {
   trainline: (from, to) => `https://www.thetrainline.com/book/results?origin=${encodeURIComponent(from)}&destination=${encodeURIComponent(to)}`,  // → add Partnerize tracking
   europcar: () => { const m = EUROPCAR_MARKETS[browserLang()] || EUROPCAR_MARKETS.en; return awinUrl(m.mid, m.site); },
@@ -3285,10 +3295,9 @@ const AFFILIATE_LINKS = {
   withlocals:   (city) => `https://www.withlocals.com/experiences/${encodeURIComponent(city.toLowerCase().replace(/\s+/g,'-'))}/`,
   donkeyrepublic: (city) => `https://www.donkey.bike/cities/${encodeURIComponent(city.toLowerCase().replace(/\s+/g,'-'))}/`,
   // ─── GAP DAY: Accommodation ───
-  priceline:    (city) => `https://www.jdoqocy.com/click-101710044-12090567?url=${encodeURIComponent('https://www.priceline.com/hotel-deals/' + city.toLowerCase().replace(/\s+/g, '-') + '-hotels')}`,
   // Booking.com via CJ (publisher 101710044). The number after it is a CJ *link*
   // id, not an advertiser id: advertiser ids give a CJ 404 and track nothing.
-  booking: (city) => `https://www.jdoqocy.com/click-101710044-15734870?url=${encodeURIComponent('https://www.booking.com/searchresults.html?ss=' + encodeURIComponent(city || ''))}`,
+  booking: (city) => `https://www.jdoqocy.com/click-101710044-${BOOKING_LINKS[browserLang()] || BOOKING_LINKS.intl}?url=${encodeURIComponent('https://www.booking.com/searchresults.html?ss=' + encodeURIComponent(city || ''))}`,
   airbnb:       (city) => `https://www.airbnb.com/s/${encodeURIComponent(city)}/homes`,
   // ─── GAP DAY: Explore ───
   googlemaps:   (city) => `https://www.google.com/maps/search/things+to+do+in+${encodeURIComponent(city)}/`,
@@ -5044,7 +5053,6 @@ function renderTrip() {
               <a href="${AFFILIATE_LINKS.withlocals(gapCity)}" target="_blank" rel="noopener" class="gap-option">&#129489;&#8205;&#127859; Local guide</a>
             </div>
             <div class="gap-options" style="margin-top:4px;">
-              <a href="${AFFILIATE_LINKS.priceline(gapCity)}" target="_blank" rel="noopener" class="gap-option">&#127968; Priceline — up to 60% off</a>
               <a href="${AFFILIATE_LINKS.camperdays(gapCity)}" target="_blank" rel="noopener" class="gap-option">&#128656; Camperdays — rent a camper</a>
               <a href="${AFFILIATE_LINKS.booking(gapCity)}" target="_blank" rel="noopener" class="gap-option">&#127968; Booking.com</a>
               <a href="${AFFILIATE_LINKS.airbnb(gapCity)}" target="_blank" rel="noopener" class="gap-option">&#128716;&#65039; Airbnb</a>
@@ -5063,7 +5071,6 @@ function renderTrip() {
               <a href="${AFFILIATE_LINKS.donkeyrepublic(unknownCity)}" target="_blank" rel="noopener" class="gap-option">&#128690; Rent a bike</a>
               <a href="${AFFILIATE_LINKS.guruwalk(unknownCity)}" target="_blank" rel="noopener" class="gap-option">&#128694; Free walking tour</a>
               <a href="${AFFILIATE_LINKS.getyourguide(unknownCity)}" target="_blank" rel="noopener" class="gap-option">&#127903;&#65039; Local experiences</a>
-              <a href="${AFFILIATE_LINKS.priceline(unknownCity)}" target="_blank" rel="noopener" class="gap-option">&#127968; Priceline — up to 60% off</a>
               <a href="${AFFILIATE_LINKS.camperdays(unknownCity)}" target="_blank" rel="noopener" class="gap-option">&#128656; Camperdays — rent a camper</a>
               <a href="${AFFILIATE_LINKS.booking(unknownCity)}" target="_blank" rel="noopener" class="gap-option">&#127968; Booking.com</a>
             </div>`}
