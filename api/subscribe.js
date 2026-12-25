@@ -337,7 +337,7 @@ export default async function handler(req, res) {
   }
 
   // ── Pause sign-ups that never confirmed (DASH_TOKEN-gated) ──
-  // POST { since, until?, apply? } reports how many match; only apply:true moves them
+  // POST { since, until?, except?: [emails], apply? } reports how many match; only apply:true moves them
   // from subscribers:emails to subscribers:paused. Records are kept, nothing is deleted.
   // POST { undo: true, apply: true } moves everyone back.
   if (req.query.action === 'pause-unconfirmed') {
@@ -347,7 +347,8 @@ export default async function handler(req, res) {
     if (!dashToken || token !== dashToken) return res.status(401).json({ error: 'Unauthorized' });
     if (!redis) return res.status(500).json({ error: 'Redis unavailable' });
 
-    const { since, until, apply, undo } = req.body || {};
+    const { since, until, except, apply, undo } = req.body || {};
+    const keep = new Set((Array.isArray(except) ? except : []).map(e => String(e).toLowerCase().trim()));
     const from = Date.parse(since);
     const to = until === undefined ? Date.now() : Date.parse(until);
     if (!undo && (Number.isNaN(from) || Number.isNaN(to))) {
@@ -359,6 +360,7 @@ export default async function handler(req, res) {
       const matches = [];
       for (const email of (await redis.smembers(source)) || []) {
         if (undo) { matches.push(email); continue; }
+        if (keep.has(email)) continue;
         const raw = await redis.get(`sub:${email}`);
         if (!raw) continue;
         const sub = typeof raw === 'string' ? JSON.parse(raw) : raw;
