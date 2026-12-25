@@ -2736,6 +2736,7 @@
     </div>
     <form class="newsletter-form" onsubmit="submitNewsletter(event)">
       <input type="email" placeholder="your@email.com" required class="alert-input" />
+      <input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px" />
       <button type="submit" class="alert-btn">Subscribe</button>
     </form>
     <div class="newsletter-status" style="display:none;"></div>
@@ -3991,6 +3992,7 @@ function renderStickyBar(city) {
       <div class="sticky-text">${msg}</div>
       <form onsubmit="submitStickyBar(event, '${(city||'').replace(/'/g,"\\'")}')">
         <input type="email" placeholder="your@email.com" required id="stickyEmail">
+        <input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px" />
         <button type="submit" id="stickyBtn">Notify me</button>
       </form>
       <div class="sticky-proof">${subProofText()}</div>
@@ -4009,6 +4011,7 @@ async function submitStickyBar(event, city) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         email: input.value.trim(),
+        website: event.target.querySelector('[name=website]')?.value || '',
         city: city || 'any',
         date: document.getElementById('travelDate')?.value || null,
         flexibility: flexibility || 7,
@@ -4016,9 +4019,8 @@ async function submitStickyBar(event, city) {
     });
     if (!res.ok) throw new Error((await res.json()).error || 'Failed');
     const bar = document.getElementById('stickySubBar');
-    bar.innerHTML = '<div class="sticky-success">✅ Done! We\'ll email you when ' + (city ? displayCity(city) : '') + ' deals appear.</div>';
+    bar.innerHTML = '<div class="sticky-success">📬 Almost there! Check your inbox and click the link to confirm.</div>';
     localStorage.setItem('mc-subscribed', '1');
-    if (window._mcTrack) window._mcTrack('subscribe');
     setTimeout(() => bar.style.display = 'none', 4000);
   } catch (err) {
     btn.textContent = 'Retry';
@@ -4057,6 +4059,7 @@ function showExitPopup(city) {
       <p>${msg}</p>
       <form onsubmit="submitExitPopup(event, '${(city||'').replace(/'/g,"\\'")}')">
         <input type="email" placeholder="your@email.com" required id="exitEmail">
+        <input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px" />
         <button type="submit" class="exit-btn" id="exitBtn">Notify me</button>
       </form>
       <div class="exit-proof">${subProofText()}</div>
@@ -4080,6 +4083,7 @@ async function submitExitPopup(event, city) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         email: input.value.trim(),
+        website: event.target.querySelector('[name=website]')?.value || '',
         city: city || 'any',
         date: document.getElementById('travelDate')?.value || null,
         flexibility: flexibility || 7,
@@ -4087,9 +4091,8 @@ async function submitExitPopup(event, city) {
     });
     if (!res.ok) throw new Error('Failed');
     const popup = document.querySelector('.exit-popup');
-    popup.innerHTML = '<h3>✅ You\'re in!</h3><p>We\'ll email you when ' + (city ? displayCity(city) : 'new') + ' deals appear.</p><p style="font-size:32px;margin-top:16px">🚐</p>';
+    popup.innerHTML = '<h3>📬 Almost there!</h3><p>Check your inbox and click the link to confirm your alerts.</p><p style="font-size:32px;margin-top:16px">🚐</p>';
     localStorage.setItem('mc-subscribed', '1');
-    if (window._mcTrack) window._mcTrack('subscribe');
     setTimeout(() => document.getElementById('exitOverlay')?.remove(), 3000);
   } catch (err) {
     btn.textContent = 'Retry';
@@ -4116,6 +4119,7 @@ async function submitDealAlert(event, city, idx) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         email: input.value.trim(),
+        website: event.target.querySelector('[name=website]')?.value || '',
         city: city || 'any',
         date: document.getElementById('travelDate')?.value || null,
         flexibility: flexibility || 7,
@@ -4123,9 +4127,8 @@ async function submitDealAlert(event, city, idx) {
     });
     if (!res.ok) throw new Error('Failed');
     const parent = document.getElementById('dealAlertInline-' + idx);
-    parent.innerHTML = '<span style="color:var(--forest);font-size:0.8rem;font-weight:600">✅ We\'ll alert you!</span>';
+    parent.innerHTML = '<span style="color:var(--forest);font-size:0.8rem;font-weight:600">📬 Check your inbox to confirm</span>';
     localStorage.setItem('mc-subscribed', '1');
-    if (window._mcTrack) window._mcTrack('subscribe');
   } catch (err) {
     btn.textContent = 'Retry';
     btn.disabled = false;
@@ -4151,6 +4154,7 @@ async function submitAlert(event, city) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         email: input.value.trim(),
+        website: event.target.querySelector('[name=website]')?.value || '',
         city: city || 'any',
         date: document.getElementById('travelDate')?.value || null,
         flexibility: flexibility || 7,
@@ -4160,10 +4164,9 @@ async function submitAlert(event, city) {
     if (!res.ok) throw new Error(data.error || 'Subscription failed');
 
     statusEl.className = 'alert-status success';
-    statusEl.textContent = '✅ Done! We\'ll email you when deals from ' + (displayCity(city) || 'Europe') + ' appear.';
+    statusEl.textContent = '📬 Almost there! Check your inbox and click the link to confirm.';
     statusEl.style.display = 'block';
     form.style.display = 'none';
-    if (window._mcTrack) window._mcTrack('subscribe');
   } catch (err) {
     statusEl.className = 'alert-status error';
     statusEl.textContent = '❌ ' + err.message + '. Please try again.';
@@ -4189,6 +4192,7 @@ async function submitNewsletter(event) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         email: input.value.trim(),
+        website: event.target.querySelector('[name=website]')?.value || '',
         city: 'any',
       }),
     });
@@ -4196,10 +4200,9 @@ async function submitNewsletter(event) {
     if (!res.ok) throw new Error(data.error || 'Subscription failed');
 
     statusEl.className = 'newsletter-status success';
-    statusEl.textContent = '✅ You\'re in! We\'ll send you the best deals weekly.';
+    statusEl.textContent = '📬 Almost there! Check your inbox and click the link to confirm.';
     statusEl.style.display = 'block';
     form.style.display = 'none';
-    if (window._mcTrack) window._mcTrack('subscribe');
   } catch (err) {
     statusEl.className = 'newsletter-status error';
     statusEl.textContent = '❌ ' + err.message;
@@ -4264,6 +4267,7 @@ function renderContextualSubscribe(city, variant) {
       <div class="ctx-sub-text">${message}</div>
       <form class="ctx-sub-form" id="${formId}" onsubmit="submitContextualSubscribe(event, '${(city || '').replace(/'/g, "\\'")}')">
         <input type="email" placeholder="your@email.com" required class="alert-input" />
+        <input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px" />
         <button type="submit" class="alert-btn">${variant === 'no-results' ? 'Notify me' : 'Get alerts'}</button>
       </form>
       <div class="ctx-sub-status" style="display:none;"></div>
@@ -4288,6 +4292,7 @@ async function submitContextualSubscribe(event, city) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         email: input.value.trim(),
+        website: event.target.querySelector('[name=website]')?.value || '',
         city: city || 'any',
         date: document.getElementById('travelDate')?.value || null,
         flexibility: flexibility || 7,
@@ -4297,10 +4302,9 @@ async function submitContextualSubscribe(event, city) {
     if (!res.ok) throw new Error(data.error || 'Subscription failed');
 
     statusEl.className = 'ctx-sub-status success';
-    statusEl.textContent = 'Done! We\'ll email you when new deals' + (city ? ' from ' + displayCity(city) : '') + ' appear.';
+    statusEl.textContent = 'Almost there! Check your inbox and click the link to confirm.';
     statusEl.style.display = 'block';
     form.style.display = 'none';
-    if (window._mcTrack) window._mcTrack('subscribe');
   } catch (err) {
     statusEl.className = 'ctx-sub-status error';
     statusEl.textContent = err.message + '. Please try again.';
@@ -5033,6 +5037,7 @@ function renderTrip() {
               <form class="empty-notify-form" onsubmit="submitAlert(event, '${gap.fromCity}')" style="display:flex;gap:8px;align-items:center;">
                 <span style="font-size:0.75rem;color:#888;white-space:nowrap;">Camper deal alert:</span>
                 <input type="email" placeholder="your@email.com" required class="alert-input" style="flex:1;" />
+                <input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px" />
                 <button type="submit" class="alert-btn" style="padding:6px 12px;font-size:0.78rem;">&#x1F514;</button>
               </form>
               <div class="alert-status" style="display:none;"></div>
@@ -5096,6 +5101,7 @@ function renderTrip() {
             <div style="font-size:0.78rem;color:var(--warm);margin-bottom:6px;">Or wait for a camper deal on this route:</div>
             <form class="empty-notify-form" onsubmit="submitAlert(event, '${lastCity}')" style="display:flex;gap:8px;">
               <input type="email" placeholder="your@email.com" required class="alert-input" style="flex:1;" />
+              <input type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px" />
               <button type="submit" class="alert-btn">&#x1F514; Notify me</button>
             </form>
             <div class="alert-status" style="display:none;"></div>

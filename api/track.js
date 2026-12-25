@@ -4,7 +4,8 @@
 
 let store = null;
 const ALLOWED_EVENTS = new Set([
-  'search', 'subscribe', 'trip_add', 'trip_share',
+  // 'subscribe' is counted by api/subscribe.js once a sign-up is confirmed
+  'search', 'trip_add', 'trip_share',
   'deal_click', 'alt_click', 'sub_impression',
   'search_no_results', 'search_results', 'deal_view',
 ]);
