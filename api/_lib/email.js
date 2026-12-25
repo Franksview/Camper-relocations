@@ -333,6 +333,26 @@ ${content}
 </div></body></html>`;
 }
 
+// ── Confirmation Email (double opt-in) ──
+// Carries nothing the visitor typed: anyone can enter someone else's address.
+export function buildConfirmEmail({ email, source }, token) {
+  const brand = source === 'relocamp' ? 'Relocamp' : 'Movacamper';
+  const url = `https://www.movacamper.com/api/subscribe?action=confirm&token=${token}`;
+  return {
+    to: email,
+    fromName: brand,
+    subject: `Confirm your ${brand} deal alerts`,
+    html: `<!DOCTYPE html><html><head><meta charset="utf-8"></head>
+<body style="margin:0;padding:24px;background:#f5f5f0;font-family:Arial,Helvetica,sans-serif">
+<div style="max-width:480px;margin:0 auto;background:#fff;border-radius:12px;padding:32px;color:#1f2937;line-height:1.6">
+<h2 style="margin:0 0 12px">One last click 🚐</h2>
+<p>Someone signed up this address for campervan relocation deals from ${brand}. Was that you?</p>
+<p><a href="${url}" style="display:inline-block;background:#2d6a4f;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:600">Confirm my alerts</a></p>
+<p style="color:#6b7280;font-size:13px">Not you? Ignore this email and you won't get any deals from us. The link works for 7 days.</p>
+</div></body></html>`,
+  };
+}
+
 // ── Welcome Email ──
 export function buildWelcomeEmail(subscriber) {
   const { email, city, date, flexibility, source } = subscriber;

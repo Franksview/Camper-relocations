@@ -2,9 +2,35 @@
 // Persistent storage via Redis (Vercel Storage)
 // Now with welcome emails and unsubscribe
 
-import { sendEmail, buildWelcomeEmail, buildNonEUWelcomeEmail, isNonEU, verifyUnsubToken, verifyPrefsToken, getPrefsUrl } from './_lib/email.js';
+import { randomBytes } from 'crypto';
+import { sendEmail, buildConfirmEmail, buildWelcomeEmail, buildNonEUWelcomeEmail, isNonEU, verifyUnsubToken, verifyPrefsToken, getPrefsUrl } from './_lib/email.js';
 import { normalizeCitySlug } from './_lib/search-core.js';
 import { logEvent } from './_lib/history.js';
+
+// ── Double opt-in ──
+// A sign-up is only a request until the link in the confirmation email is used:
+// it lives under pending:{token} and is not in subscribers:emails, so no cron or
+// broadcast can mail it.
+const PENDING_TTL = 7 * 24 * 3600;      // confirmation link stays valid for 7 days
+const CONFIRM_COOLDOWN = 6 * 3600;      // at most one confirmation mail per address per 6h
+const CONFIRM_DAILY_CAP = 30;           // confirmation mails per UTC day, all addresses
+const STATS_TTL = 90 * 24 * 3600;
+const GENERIC_OK = {
+  success: true,
+  pending: true,
+  message: 'Almost there! Check your inbox and click the link to confirm.',
+};
+
+// Optional push to Frank. Set NTFY_TOPIC to enable. Never put subscriber details in it.
+async function notify(title, body, tag) {
+  const topic = process.env.NTFY_TOPIC;
+  if (!topic) return;
+  try {
+    await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
+      method: 'POST', headers: { Title: title, Tags: tag }, body,
+    });
+  } catch (e) { /* best-effort */ }
+}
 
 let store = null;
 let storeType = 'none';
@@ -107,6 +133,28 @@ input:focus,select:focus{outline:none;border-color:${accentColor};box-shadow:0 0
 </style></head><body><div class="card">${body}</div></body></html>`;
 }
 
+// ── Confirm page HTML ──
+// The GET page only shows a button: mail scanners open links, so a GET must not confirm.
+function confirmPage(state, source) {
+  const brand = source === 'relocamp' ? 'Relocamp' : 'Movacamper';
+  const accent = source === 'relocamp' ? '#c4704b' : '#2d6a4f';
+  const bodies = {
+    ask: `<h2>One last click</h2><p>Confirm that you want campervan relocation deals from ${brand} by email.</p>
+<form method="POST"><button type="submit">Yes, send me deals</button></form>
+<p style="font-size:13px">Didn't sign up? Just close this page and you won't hear from us.</p>`,
+    done: `<h2>You're in! 🚐</h2><p>We'll email you when matching deals appear.</p>`,
+    expired: `<h2>This link has expired</h2><p>It may already have been used. If you don't get our emails, sign up again on the site.</p>`,
+    error: `<h2>Something went wrong</h2><p>Please try the link again in a few minutes.</p>`,
+  };
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>${brand} — Confirm</title>
+<style>body{margin:0;background:#f5f5f0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh}
+.card{max-width:440px;background:#fff;border-radius:12px;padding:40px;text-align:center;box-shadow:0 2px 12px rgba(0,0,0,0.08)}
+h2{color:#1f2937;margin:0 0 12px} p{color:#6b7280;line-height:1.6}
+button{padding:12px 28px;background:${accent};color:#fff;border:none;border-radius:6px;font-size:15px;font-weight:600;cursor:pointer}</style>
+</head><body><div class="card">${bodies[state]}</div></body></html>`;
+}
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -134,6 +182,7 @@ export default async function handler(req, res) {
           if (data.source) subSource = data.source;
         }
         await redis.srem('subscribers:emails', email);
+        await redis.srem('subscribers:paused', email);
         await redis.del(`sub:${email}`);
         console.log('Unsubscribed:', email);
       } catch (err) {
@@ -143,6 +192,27 @@ export default async function handler(req, res) {
 
     res.setHeader('Content-Type', 'text/html');
     return res.status(200).send(unsubPage(true, email, subSource));
+  }
+
+  // ── Confirm sign-up (GET = button, POST = confirm) ──
+  if (req.query.action === 'confirm') {
+    res.setHeader('Content-Type', 'text/html');
+    res.setHeader('Cache-Control', 'no-store');
+    const token = String(req.query.token || '');
+    if (!/^[a-f0-9]{48}$/.test(token)) return res.status(400).send(confirmPage('expired'));
+    if (!redis) return res.status(500).send(confirmPage('error'));
+    try {
+      const raw = await redis.get(`pending:${token}`);
+      if (!raw) return res.status(404).send(confirmPage('expired'));
+      const pending = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (req.method !== 'POST') return res.status(200).send(confirmPage('ask', pending.source));
+      await activateSubscriber(redis, pending);
+      await redis.del(`pending:${token}`);
+      return res.status(200).send(confirmPage('done', pending.source));
+    } catch (err) {
+      console.error('Confirm error:', err.message);
+      return res.status(500).send(confirmPage('error'));
+    }
   }
 
   // ── Preferences Page (GET = form, POST = update) ──
@@ -205,14 +275,7 @@ export default async function handler(req, res) {
           oldCity, newCity: sub.city, oldDate, newDate: sub.date, flexibility: sub.flexibility,
         });
 
-        // Notify Frank
-        try {
-          await fetch('https://ntfy.sh/movacamper-subs-x7k', {
-            method: 'POST',
-            headers: { 'Title': 'Subscriber updated preferences', 'Tags': 'pencil' },
-            body: `${email}: ${oldCity} → ${sub.city}${sub.date ? `, date: ${sub.date}` : ''}`,
-          });
-        } catch (e) { /* best-effort */ }
+        await notify('Subscriber updated preferences', 'See the dashboard for details.', 'pencil');
 
         res.setHeader('Content-Type', 'text/html');
         return res.status(200).send(prefsPage(sub, null, true));
@@ -273,6 +336,48 @@ export default async function handler(req, res) {
     }
   }
 
+  // ── Pause sign-ups that never confirmed (DASH_TOKEN-gated) ──
+  // POST { since, until?, apply? } reports how many match; only apply:true moves them
+  // from subscribers:emails to subscribers:paused. Records are kept, nothing is deleted.
+  // POST { undo: true, apply: true } moves everyone back.
+  if (req.query.action === 'pause-unconfirmed') {
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+    const dashToken = process.env.DASH_TOKEN;
+    const token = req.query.token || req.headers['x-dash-token'];
+    if (!dashToken || token !== dashToken) return res.status(401).json({ error: 'Unauthorized' });
+    if (!redis) return res.status(500).json({ error: 'Redis unavailable' });
+
+    const { since, until, apply, undo } = req.body || {};
+    const from = Date.parse(since);
+    const to = until === undefined ? Date.now() : Date.parse(until);
+    if (!undo && (Number.isNaN(from) || Number.isNaN(to))) {
+      return res.status(400).json({ error: 'since (and until, if given) must be a date' });
+    }
+    try {
+      const source = undo ? 'subscribers:paused' : 'subscribers:emails';
+      const target = undo ? 'subscribers:emails' : 'subscribers:paused';
+      const matches = [];
+      for (const email of (await redis.smembers(source)) || []) {
+        if (undo) { matches.push(email); continue; }
+        const raw = await redis.get(`sub:${email}`);
+        if (!raw) continue;
+        const sub = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        const created = Date.parse(sub.created);
+        if (!sub.confirmedAt && created >= from && created <= to) matches.push(email);
+      }
+      if (apply === true) {
+        for (const email of matches) {
+          await redis.sadd(target, email);
+          await redis.srem(source, email);
+        }
+      }
+      return res.status(200).json({ ok: true, applied: apply === true, action: undo ? 'unpause' : 'pause', count: matches.length });
+    } catch (err) {
+      console.error('Pause error:', err.message);
+      return res.status(500).json({ error: err.message });
+    }
+  }
+
   // ── GET: return subscriber count ──
   if (req.method === 'GET') {
     if (!redis) {
@@ -313,103 +418,106 @@ export default async function handler(req, res) {
     } catch (e) { /* rate limit is best-effort, don't block if Redis fails */ }
   }
 
-  // ── POST: new subscription ──
-  const { email, city, date, flexibility, source } = req.body || {};
+  // ── POST: request a subscription ──
+  const { email, city, date, flexibility, source, website } = req.body || {};
 
-  if (!email || !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email)) {
+  // Honeypot: hidden field that people never see. Answer as if it worked.
+  if (website) return res.status(200).json(GENERIC_OK);
+
+  if (typeof email !== 'string' || email.length > 254 || !/^[^\s@<>"]+@[^\s@<>"]+\.[a-z]{2,}$/i.test(email.trim())) {
     return res.status(400).json({ error: 'Valid email address required' });
   }
+  if (!redis) return res.status(503).json({ error: 'Sign-up is temporarily unavailable' });
 
   const normalizedEmail = email.toLowerCase().trim();
   // Normalize city to canonical English slug (e.g. "Lisboa" → "lisbon", "München" → "munich")
   // so the cron job and deal-matching always work against a consistent value.
-  const rawCity = city ? city.trim() : '';
-  const normalizedCity = rawCity ? normalizeCitySlug(rawCity) : 'any';
-  const subSource = source === 'relocamp' ? 'relocamp' : 'movacamper';
-  const subscription = {
+  const rawCity = typeof city === 'string' ? city.trim().slice(0, 80) : '';
+  const parsedFlex = parseInt(flexibility, 10);
+  const pending = {
     email: normalizedEmail,
-    city: normalizedCity,
-    date: date || null,
-    flexibility: flexibility || 7,
-    created: new Date().toISOString(),
-    source: subSource,
-    status: 'active',
-    emailCount: 0,
-    lastEmailed: null,
-    digestSent: false,
+    city: rawCity ? normalizeCitySlug(rawCity) : 'any',
+    nonEU: isNonEU(rawCity),
+    date: /^\d{4}-\d{2}-\d{2}$/.test(date || '') ? date : null,
+    flexibility: parsedFlex >= 0 && parsedFlex <= 60 ? parsedFlex : 7,
+    source: source === 'relocamp' ? 'relocamp' : 'movacamper',
+    requestedAt: new Date().toISOString(),
   };
 
-  console.log('NEW SUBSCRIBER:', JSON.stringify(subscription));
-
-  // Push notification to Frank via ntfy.sh
-  const brandName = subSource === 'relocamp' ? 'Relocamp' : 'Movacamper';
+  const cooldownKey = `confirm:cooldown:${normalizedEmail}`;
+  const capKey = `confirm:sent:${pending.requestedAt.slice(0, 10)}`;
+  const token = randomBytes(24).toString('hex');
   try {
-    await fetch('https://ntfy.sh/movacamper-subs-x7k', {
-      method: 'POST',
-      headers: { 'Title': `New ${brandName} subscriber!`, 'Tags': 'envelope' },
-      body: `${normalizedEmail} subscribed on ${brandName} (city: ${city || 'any'})`,
-    });
-  } catch (e) { /* notification is best-effort */ }
+    // Same answer as a fresh request, so this doesn't reveal who already signed up.
+    if (await redis.get(cooldownKey)) return res.status(200).json(GENERIC_OK);
 
-  if (redis) {
-    try {
-      await redis.set(`sub:${normalizedEmail}`, JSON.stringify(subscription));
-      await redis.sadd('subscribers:emails', normalizedEmail);
-      await logEvent(redis, normalizedEmail, 'subscribed', { city: subscription.city, source: subSource });
-      console.log(`Stored in ${storeType}:`, normalizedEmail);
-    } catch (err) {
-      console.error('Redis store error:', err.message);
+    const sentToday = await redis.incr(capKey);
+    if (sentToday === 1) await redis.expire(capKey, 2 * 24 * 3600);
+    if (sentToday > CONFIRM_DAILY_CAP) {
+      console.warn('Confirmation mail cap reached');
+      return res.status(429).json({ error: 'Too many sign-ups right now. Please try again tomorrow' });
     }
-  }
 
-  // ── Send Welcome Email (async, don't block response) ──
-  const cityNonEU = isNonEU(city);
-  const welcomeEmail = cityNonEU
-    ? buildNonEUWelcomeEmail(subscription)
-    : buildWelcomeEmail(subscription);
-
-  // Override branding for Relocamp subscribers
-  if (subSource === 'relocamp') {
-    welcomeEmail.fromName = 'Relocamp';
-  }
-
-  // AWAIT the welcome email — fire-and-forget is unreliable on Vercel serverless
-  // (function may terminate before the Promise resolves, losing the send/log).
-  // Small latency cost (~500ms) is acceptable for guaranteed delivery + logging.
-  try {
-    const result = await sendEmail(welcomeEmail);
-    console.log('Welcome email result:', result);
-    if (redis && result && result.sent) {
-      const sentAt = new Date().toISOString();
-      const logEntry = {
-        to: normalizedEmail,
-        subject: welcomeEmail.subject,
-        type: cityNonEU ? 'welcome-non-eu' : 'welcome',
-        sentAt,
-      };
-      try {
-        await redis.lpush('email:sent-log', JSON.stringify(logEntry));
-        await redis.ltrim('email:sent-log', 0, 499); // keep last 500
-      } catch (e) { console.warn('sent-log write failed:', e.message); }
-
-      // Update subscriber record: welcome counts as first email
-      try {
-        subscription.emailCount = 1;
-        subscription.lastEmailed = sentAt;
-        await redis.set(`sub:${normalizedEmail}`, JSON.stringify(subscription));
-        await logEvent(redis, normalizedEmail, 'welcome-sent', {
-          type: cityNonEU ? 'welcome-non-eu' : 'welcome',
-        });
-      } catch (e) { console.warn('subscriber update failed:', e.message); }
-    } else if (result && !result.sent) {
-      console.error('Welcome email NOT sent:', result.error || 'unknown reason');
+    await redis.set(`pending:${token}`, JSON.stringify(pending));
+    await redis.expire(`pending:${token}`, PENDING_TTL);
+    const result = await sendEmail(buildConfirmEmail(pending, token));
+    if (!result.sent) {
+      await redis.del(`pending:${token}`);
+      await redis.decr(capKey);
+      console.error('Confirmation email NOT sent:', result.reason || 'unknown reason');
+      return res.status(502).json({ error: 'We could not send the confirmation email' });
     }
+    await redis.set(cooldownKey, '1');
+    await redis.expire(cooldownKey, CONFIRM_COOLDOWN);
+    return res.status(200).json(GENERIC_OK);
   } catch (err) {
-    console.error('Welcome email exception:', err.message);
+    console.error('Subscribe error:', err.message);
+    return res.status(500).json({ error: 'Something went wrong' });
   }
+}
 
-  return res.status(200).json({
-    success: true,
-    message: "Subscribed! We'll email you when matching deals appear.",
-  });
+// Turns a confirmed request into an active subscriber and sends the welcome email.
+async function activateSubscriber(redis, pending) {
+  const { email, city, date, flexibility, source, nonEU } = pending;
+  const now = new Date().toISOString();
+  const raw = await redis.get(`sub:${email}`);
+  const existing = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null;
+  const subscription = {
+    created: now, emailCount: 0, lastEmailed: null, digestSent: false,
+    ...(existing || {}),
+    email, city, date, flexibility, source, status: 'active', confirmedAt: now,
+  };
+
+  await redis.set(`sub:${email}`, JSON.stringify(subscription));
+  await redis.srem('subscribers:paused', email);
+  const added = await redis.sadd('subscribers:emails', email);
+  await logEvent(redis, email, 'subscribed', { city, source, confirmed: true });
+  if (!added) return; // was already active: only the preferences changed
+
+  // Counted here, not in the browser, so "New subs" matches the growth of the total.
+  const statKey = `${source === 'relocamp' ? 'relo:' : ''}stats:evt:subscribe:${now.slice(0, 10)}`;
+  await redis.incr(statKey);
+  await redis.expire(statKey, STATS_TTL);
+  await notify(`New ${source === 'relocamp' ? 'Relocamp' : 'Movacamper'} subscriber!`, 'See the dashboard for details.', 'envelope');
+
+  // The subscription is stored; a failing welcome email must not undo that.
+  try {
+    const type = nonEU ? 'welcome-non-eu' : 'welcome';
+    const welcomeEmail = nonEU ? buildNonEUWelcomeEmail(subscription) : buildWelcomeEmail(subscription);
+    if (source === 'relocamp') welcomeEmail.fromName = 'Relocamp';
+    const result = await sendEmail(welcomeEmail);
+    if (!result.sent) {
+      console.error('Welcome email NOT sent:', result.reason || 'unknown reason');
+      return;
+    }
+    const sentAt = new Date().toISOString();
+    await redis.lpush('email:sent-log', JSON.stringify({ to: email, subject: welcomeEmail.subject, type, sentAt }));
+    await redis.ltrim('email:sent-log', 0, 499); // keep last 500
+    subscription.emailCount = (subscription.emailCount || 0) + 1; // welcome counts as first email
+    subscription.lastEmailed = sentAt;
+    await redis.set(`sub:${email}`, JSON.stringify(subscription));
+    await logEvent(redis, email, 'welcome-sent', { type });
+  } catch (err) {
+    console.error('Welcome email error:', err.message);
+  }
 }
