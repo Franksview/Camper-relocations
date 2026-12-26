@@ -6,6 +6,7 @@ import { randomBytes } from 'crypto';
 import { sendEmail, buildConfirmEmail, buildWelcomeEmail, buildNonEUWelcomeEmail, isNonEU, verifyUnsubToken, verifyPrefsToken, getPrefsUrl } from './_lib/email.js';
 import { normalizeCitySlug } from './_lib/search-core.js';
 import { logEvent } from './_lib/history.js';
+import { isAdmin } from './_lib/auth.js';
 
 // ── Double opt-in ──
 // A sign-up is only a request until the link in the confirmation email is used:
@@ -69,12 +70,16 @@ async function getStore() {
   return null;
 }
 
+function esc(value) {
+  return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
 // ── Unsubscribe page HTML ──
 function unsubPage(success, email, source) {
   const brand = source === 'relocamp' ? 'Relocamp' : 'Movacamper';
   const site = source === 'relocamp' ? 'relocamp.nl' : 'movacamper.com';
   const message = success
-    ? `<h2>You've been unsubscribed</h2><p><strong>${email}</strong> has been removed from our deal alerts.</p><p>Changed your mind? You can always sign up again at <a href="https://${site}">${site}</a></p><p style="margin-top:24px;font-size:32px">👋</p>`
+    ? `<h2>You've been unsubscribed</h2><p><strong>${esc(email)}</strong> has been removed from our deal alerts.</p><p>Changed your mind? You can always sign up again at <a href="https://${site}">${site}</a></p><p style="margin-top:24px;font-size:32px">👋</p>`
     : `<h2>Oops, something went wrong</h2><p>We couldn't process your unsubscribe request. The link may have expired.</p><p>You can email <a href="mailto:frank@movacamper.com">frank@movacamper.com</a> and we'll sort it out.</p>`;
 
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -95,7 +100,7 @@ function prefsPage(sub, error, success) {
     body = `<h2>Oops</h2><p>${error}</p><p><a href="mailto:frank@movacamper.com">Contact us</a> if you need help.</p>`;
   } else if (success) {
     body = `<h2>Preferences updated! ✅</h2>
-<p>We'll look for deals${sub.city && sub.city !== 'any' ? ` from <strong>${sub.city}</strong>` : ' across Europe'}${sub.date ? ` around <strong>${sub.date}</strong>` : ''}.</p>
+<p>We'll look for deals${sub.city && sub.city !== 'any' ? ` from <strong>${esc(sub.city)}</strong>` : ' across Europe'}${sub.date ? ` around <strong>${esc(sub.date)}</strong>` : ''}.</p>
 <p>You'll hear from us when something matches.</p>
 <p style="margin-top:24px;font-size:32px">🚐</p>`;
   } else {
@@ -103,12 +108,12 @@ function prefsPage(sub, error, success) {
 <form method="POST" style="text-align:left;margin-top:20px">
   <label style="display:block;margin-bottom:16px">
     <span style="font-size:13px;color:#6b7280;display:block;margin-bottom:4px">Departure city</span>
-    <input name="city" type="text" value="${(sub.city === 'any' ? '' : sub.city || '')}" placeholder="e.g. Munich, Amsterdam..." style="width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:6px;font-size:15px;box-sizing:border-box">
+    <input name="city" type="text" value="${esc(sub.city === 'any' ? '' : sub.city)}" placeholder="e.g. Munich, Amsterdam..." style="width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:6px;font-size:15px;box-sizing:border-box">
     <span style="font-size:12px;color:#9ca3af">Leave empty for deals across all of Europe</span>
   </label>
   <label style="display:block;margin-bottom:16px">
     <span style="font-size:13px;color:#6b7280;display:block;margin-bottom:4px">Preferred travel date</span>
-    <input name="date" type="date" value="${sub.date || ''}" style="width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:6px;font-size:15px;box-sizing:border-box">
+    <input name="date" type="date" value="${esc(sub.date)}" style="width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:6px;font-size:15px;box-sizing:border-box">
     <span style="font-size:12px;color:#9ca3af">Optional — helps us match deals to your schedule</span>
   </label>
   <label style="display:block;margin-bottom:20px">
@@ -159,6 +164,8 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  // Personal pages must not sit in the CDN cache (vercel.json caches /api/* by default)
+  res.setHeader('Cache-Control', 'no-store');
   if (req.method === 'OPTIONS') return res.status(200).end();
 
   const redis = await getStore();
@@ -197,7 +204,6 @@ export default async function handler(req, res) {
   // ── Confirm sign-up (GET = button, POST = confirm) ──
   if (req.query.action === 'confirm') {
     res.setHeader('Content-Type', 'text/html');
-    res.setHeader('Cache-Control', 'no-store');
     const token = String(req.query.token || '');
     if (!/^[a-f0-9]{48}$/.test(token)) return res.status(400).send(confirmPage('expired'));
     if (!redis) return res.status(500).send(confirmPage('error'));
@@ -295,9 +301,7 @@ export default async function handler(req, res) {
   if (req.query.action === 'admin-update') {
     if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
-    const dashToken = process.env.DASH_TOKEN;
-    const token = req.query.token || req.headers['x-dash-token'];
-    if (!dashToken || token !== dashToken) {
+    if (!isAdmin(req)) {
       return res.status(401).json({ error: 'Unauthorized' });
     }
 
@@ -342,9 +346,7 @@ export default async function handler(req, res) {
   // POST { undo: true, apply: true } moves everyone back.
   if (req.query.action === 'pause-unconfirmed') {
     if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
-    const dashToken = process.env.DASH_TOKEN;
-    const token = req.query.token || req.headers['x-dash-token'];
-    if (!dashToken || token !== dashToken) return res.status(401).json({ error: 'Unauthorized' });
+    if (!isAdmin(req)) return res.status(401).json({ error: 'Unauthorized' });
     if (!redis) return res.status(500).json({ error: 'Redis unavailable' });
 
     const { since, until, except, apply, undo } = req.body || {};
@@ -396,6 +398,7 @@ export default async function handler(req, res) {
     }
     try {
       const count = await redis.scard('subscribers:emails') || 0;
+      res.setHeader('Cache-Control', 's-maxage=1800');
       return res.status(200).json({ count, storage: storeType });
     } catch (err) {
       return res.status(200).json({ count: 0, storage: 'error', type: storeType, detail: err.message });

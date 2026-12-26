@@ -2,6 +2,8 @@
 // Hybrid: Vercel Analytics (pageviews, visitors, referrers) + Redis (searches, subscribes, cities)
 // Protected with a simple token (not public data)
 
+import { isAdmin } from './_lib/auth.js';
+
 const VERCEL_TOKEN = process.env.VERCEL_API_TOKEN || '';
 const PROJECT_ID = 'prj_GfYueje1crUpH7hHxTcjrpd0Yakf';
 const TEAM_ID = 'team_c27AX5TXS9iXkl11bF1X0Hyj';
@@ -75,12 +77,10 @@ export default async function handler(req, res) {
 
   if (req.method === 'OPTIONS') return res.status(200).end();
 
-  const token = req.query.token;
-  const dashToken = process.env.DASH_TOKEN;
-  if (!dashToken) {
+  if (!process.env.DASH_TOKEN) {
     return res.status(500).json({ error: 'Server misconfigured: DASH_TOKEN not set' });
   }
-  if (token !== dashToken) {
+  if (!isAdmin(req)) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
 
