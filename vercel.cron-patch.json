@@ -1,7 +1,7 @@
 {
   "crons": [
     {
-      "path": "/api/morning-briefing?token=<DASH_TOKEN>",
+      "path": "/api/morning-briefing?token=<BRIEFING_TOKEN>",
       "schedule": "30 6 * * *"
     }
   ]

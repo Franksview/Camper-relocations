@@ -1,6 +1,6 @@
 // api/morning-briefing.js
 // Daily 8:30 AM briefing email — Movacamper + Relocamp
-// Trigger: GET /api/morning-briefing?token=<DASH_TOKEN>
+// Trigger: GET /api/morning-briefing?token=<BRIEFING_TOKEN> (DASH_TOKEN also works)
 //
 // Required env vars (all already set in your Vercel project):
 //   RESEND_API_KEY      — your Resend API key
@@ -8,13 +8,15 @@
 //   BRIEFING_FROM       — from address, e.g. briefing@movacamper.com (must be verified in Resend)
 //   BRIEFING_TO         — recipient, defaults to snelders.f@gmail.com
 
+import { isAdmin, isBriefing } from './_lib/auth.js';
+
 const TOKEN    = process.env.DASH_TOKEN;
 const FROM     = process.env.BRIEFING_FROM   || 'Movacamper Dashboard <frank@movacamper.com>';
 const TO       = process.env.BRIEFING_TO     || 'snelders.f@gmail.com';
 const BASE     = 'https://www.movacamper.com';
 
 export default async function handler(req, res) {
-  if (req.query.token !== TOKEN) {
+  if (!TOKEN || !(isAdmin(req) || isBriefing(req))) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
 
@@ -24,12 +26,13 @@ export default async function handler(req, res) {
     // of whether any emails were sent. "0 sent" can happen for legitimate
     // reasons (thin Imoova pool, all subs throttled) — we shouldn't alert in
     // those cases. The snapshot is the honest "did cron run yesterday" signal.
+    const auth = { headers: { 'x-dash-token': TOKEN } };
     const [statsRes, subsRes, logRes, invRes, ai14Res] = await Promise.all([
-      fetch(`${BASE}/api/stats?token=${TOKEN}&days=60`),
-      fetch(`${BASE}/api/stats?token=${TOKEN}&action=subscribers`),
-      fetch(`${BASE}/api/stats?token=${TOKEN}&action=auto-sent-log&limit=200`),
-      fetch(`${BASE}/api/stats?token=${TOKEN}&action=imoova-pool-history&days=2`),
-      fetch(`${BASE}/api/stats?token=${TOKEN}&days=14`),
+      fetch(`${BASE}/api/stats?days=60`, auth),
+      fetch(`${BASE}/api/stats?action=subscribers`, auth),
+      fetch(`${BASE}/api/stats?action=auto-sent-log&limit=200`, auth),
+      fetch(`${BASE}/api/stats?action=imoova-pool-history&days=2`, auth),
+      fetch(`${BASE}/api/stats?days=14`, auth),
     ]);
 
     if (!statsRes.ok || !subsRes.ok || !logRes.ok) {

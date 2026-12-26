@@ -12,6 +12,7 @@
 // 2026-09: Imoova removed as a data source/affiliate partner (see decisions.md).
 // 2026-10-31: the city-less feed is now the Roadsurfer Rally page (free scrape).
 
+import { isAdmin, isCron } from '../_lib/auth.js';
 import { buildDigestEmail, sendEmail, reserveDailyEmailSlot, releaseDailyEmailSlot } from '../_lib/email.js';
 import { fetchRoadsurferDeals } from '../_lib/search-core.js';
 
@@ -83,15 +84,10 @@ function computeStats(deals) {
 }
 
 export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
   // Allow Vercel cron (GET) or manual trigger with DASH_TOKEN
-  const isVercelCron = req.headers['x-vercel-cron'] === '1';
-  const token = req.query.token;
-  const dashToken = process.env.DASH_TOKEN;
-
-  if (!isVercelCron) {
-    if (!dashToken) return res.status(500).json({ error: 'Server misconfigured: DASH_TOKEN not set' });
-    if (token !== dashToken) return res.status(401).json({ error: 'Unauthorized' });
-  }
+  const admin = isAdmin(req);
+  if (!admin && !isCron(req)) return res.status(401).json({ error: 'Unauthorized' });
 
   const preview = req.query.mode === 'preview';
 
@@ -227,6 +223,7 @@ export default async function handler(req, res) {
     eligible: eligible.length,
     sent: sent.length,
     failed: failed.length,
-    failures: failed.length > 0 ? failed : undefined,
+    // Contains email addresses, so only for DASH_TOKEN
+    failures: admin && failed.length > 0 ? failed : undefined,
   });
 }

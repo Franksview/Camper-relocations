@@ -361,7 +361,7 @@
   Movacamper + Relocamp Dashboard &middot; <a href="/">Movacamper</a> &middot; <a href="https://relocamp.nl">Relocamp</a>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.js" integrity="sha384-zYPBGXwO4633CABX/5Spf6emCKUJCfoOkhOMYyxMsatqQZPnDblmmOewfjsIVWCM" crossorigin="anonymous"></script>
 <script>
 // Several fields rendered below (page paths, search cities, referrer domains, deal-click
 // from/to/provider, subscriber email/notes) originate from public, unauthenticated POST
@@ -398,22 +398,24 @@ if (urlToken) {
   try { history.replaceState({}, '', window.location.pathname); } catch(e) {}
 }
 
-// Self-heal on a stale/rotated token: any fetch carrying `token=` that comes
-// back 401 clears the stored token, re-prompts once, and retries with the
-// fresh value — instead of every API call on the page silently failing.
+// Sends the token as a header, never in the URL, so it stays out of request logs.
+// Self-heal on a stale/rotated token: an API call that comes back 401 clears the stored
+// token, re-prompts once, and retries with the fresh value.
 const RAW_FETCH = window.fetch.bind(window);
-window.fetch = async function(url, opts) {
-  let res = await RAW_FETCH(url, opts);
-  if (res.status === 401 && typeof url === 'string' && url.includes('token=')) {
+window.fetch = async function(url, opts = {}) {
+  if (typeof url !== 'string' || !url.startsWith('/api/')) return RAW_FETCH(url, opts);
+  const send = () => RAW_FETCH(url, { ...opts, headers: { ...opts.headers, 'x-dash-token': TOKEN } });
+  let res = await send();
+  if (res.status === 401) {
     try { localStorage.removeItem('movacamper_dash_token'); } catch(e) {}
     const freshToken = window.prompt('Dashboard token expired or invalid. Enter new token:');
     if (!freshToken) {
       document.body.innerHTML = '<div style="display:flex;justify-content:center;align-items:center;height:100vh;color:#64748b;font-family:Inter,sans-serif"><h2>Access denied</h2></div>';
       throw new Error('No token');
     }
-    TOKEN = freshToken;
+    TOKEN = freshToken.trim();
     try { localStorage.setItem('movacamper_dash_token', TOKEN); } catch(e) {}
-    res = await RAW_FETCH(url.replace(/token=[^&]*/, `token=${encodeURIComponent(TOKEN)}`), opts);
+    res = await send();
   }
   return res;
 };
@@ -438,7 +440,7 @@ async function loadDashboard(days) {
   content.innerHTML = '<div class="loading"><div class="spinner"></div><div>Loading analytics...</div></div>';
 
   try {
-    const res = await fetch(`/api/stats?token=${TOKEN}&days=${days}`);
+    const res = await fetch(`/api/stats?days=${days}`);
     const data = await res.json();
     if (data.error && !data.totals) {
       content.innerHTML = `<div class="empty-state"><h2>No data yet</h2><p>${data.error}</p></div>`;
@@ -1115,7 +1117,7 @@ async function loadSubscribers() {
   if (!card || !list) return;
 
   try {
-    const res = await fetch(`/api/stats?token=${TOKEN}&action=subscribers`);
+    const res = await fetch(`/api/stats?action=subscribers`);
     const data = await res.json();
     const subs = data.subscribers || [];
 
@@ -1238,7 +1240,7 @@ async function markReplied(email, btn) {
   btn.disabled = true;
   btn.textContent = '...';
   try {
-    const res = await fetch(`/api/stats?token=${TOKEN}&email=${encodeURIComponent(email)}`, { method: 'PATCH' });
+    const res = await fetch(`/api/stats?email=${encodeURIComponent(email)}`, { method: 'PATCH' });
     const data = await res.json();
     if (data.ok) {
       await loadSubscribers();
@@ -1265,7 +1267,7 @@ async function saveEdit(email, editId) {
   const notes = document.getElementById(`${editId}-notes`).value;
 
   try {
-    const res = await fetch(`/api/stats?token=${TOKEN}&action=edit-subscriber&email=${encodeURIComponent(email)}`, {
+    const res = await fetch(`/api/stats?action=edit-subscriber&email=${encodeURIComponent(email)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ city, date, flexibility, notes }),
@@ -1290,7 +1292,7 @@ async function toggleHistory(email, histId) {
   el.style.display = 'block';
   el.innerHTML = 'Loading...';
   try {
-    const res = await fetch(`/api/stats?token=${TOKEN}&action=subscriber-history&email=${encodeURIComponent(email)}`);
+    const res = await fetch(`/api/stats?action=subscriber-history&email=${encodeURIComponent(email)}`);
     const data = await res.json();
     const history = data.history || [];
     if (history.length === 0) {
@@ -1321,7 +1323,7 @@ async function loadDrafts() {
   const noDraftsCard = document.getElementById('noDraftsCard');
 
   try {
-    const res = await fetch(`/api/stats?token=${TOKEN}&action=drafts`);
+    const res = await fetch(`/api/stats?action=drafts`);
     const data = await res.json();
     const drafts = data.drafts || [];
 
@@ -1357,7 +1359,7 @@ async function sendDraft(email, btn) {
   if (!confirm(`Send email to ${email}? This will deliver the email via frank@movacamper.com.`)) return;
   btn.disabled = true; btn.textContent = '⏳ Sending...';
   try {
-    const res = await fetch(`/api/stats?token=${TOKEN}&action=send-draft&email=${encodeURIComponent(email)}`, { method: 'POST' });
+    const res = await fetch(`/api/stats?action=send-draft&email=${encodeURIComponent(email)}`, { method: 'POST' });
     const data = await res.json();
     if (data.ok && data.sent) {
       btn.textContent = '✅ Sent!';
@@ -1376,7 +1378,7 @@ async function dismissDraft(email, btn) {
   if (!confirm(`Dismiss draft for ${email}? The subscriber won't receive this email.`)) return;
   btn.disabled = true; btn.textContent = '...';
   try {
-    const res = await fetch(`/api/stats?token=${TOKEN}&action=dismiss-draft&email=${encodeURIComponent(email)}`, { method: 'POST' });
+    const res = await fetch(`/api/stats?action=dismiss-draft&email=${encodeURIComponent(email)}`, { method: 'POST' });
     const data = await res.json();
     if (data.ok) await loadDrafts();
   } catch { btn.textContent = 'Error'; }
@@ -1386,7 +1388,7 @@ async function dismissDraftInline(email, btn) {
   if (!confirm(`Dismiss draft for ${email}?`)) return;
   btn.disabled = true; btn.textContent = '...';
   try {
-    const res = await fetch(`/api/stats?token=${TOKEN}&action=dismiss-draft&email=${encodeURIComponent(email)}`, { method: 'POST' });
+    const res = await fetch(`/api/stats?action=dismiss-draft&email=${encodeURIComponent(email)}`, { method: 'POST' });
     const data = await res.json();
     if (data.ok) await loadDrafts();
   } catch { btn.textContent = 'Error'; }
@@ -1399,7 +1401,7 @@ async function loadClickLog() {
   const badge = document.getElementById('clickLogBadge');
   if (!list) return;
   try {
-    const res = await fetch(`/api/stats?token=${TOKEN}&action=deal-clicks&limit=50`);
+    const res = await fetch(`/api/stats?action=deal-clicks&limit=50`);
     const data = await res.json();
     const clicks = data.clicks || [];
     if (clicks.length === 0) {
@@ -1444,7 +1446,7 @@ async function loadSentLog() {
   if (!list) return;
 
   try {
-    const res = await fetch(`/api/stats?token=${TOKEN}&action=sent-log&limit=20`);
+    const res = await fetch(`/api/stats?action=sent-log&limit=20`);
     const data = await res.json();
     const log = data.log || [];
 
@@ -1480,7 +1482,7 @@ async function loadAutoSendLog() {
   if (!list) return;
 
   try {
-    const res = await fetch(`/api/stats?token=${TOKEN}&action=auto-sent-log&limit=30`);
+    const res = await fetch(`/api/stats?action=auto-sent-log&limit=30`);
     const data = await res.json();
     const log = data.log || [];
 
@@ -1523,7 +1525,7 @@ async function triggerCron(btn) {
   btn.disabled = true;
   btn.textContent = '⏳ Running...';
   try {
-    const res = await fetch(`/api/cron/match-subscribers?token=${TOKEN}`);
+    const res = await fetch(`/api/cron/match-subscribers`);
     const data = await res.json();
     if (data.ok) {
       btn.textContent = `✓ Done: ${data.results.drafts} drafts created, ${data.results.skipped} skipped`;
@@ -1547,7 +1549,7 @@ async function loadInventoryHistory() {
   const badge = document.getElementById('inventoryBadge');
   if (!list) return;
   try {
-    const res = await fetch(`/api/stats?token=${TOKEN}&action=imoova-pool-history&days=14`);
+    const res = await fetch(`/api/stats?action=imoova-pool-history&days=14`);
     const data = await res.json();
     const days = data.days || [];
     // Only show card if at least one day has data (cron hasn't run yet on fresh install otherwise)

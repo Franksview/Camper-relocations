@@ -116,23 +116,10 @@ async function checkInventoryBlackout(redis, todayDate, todayGlobalUnique) {
 }
 
 module.exports = async function handler(req, res) {
-  const authHeader = req.headers.authorization;
-  const token = req.query.token;
-  // Vercel sends Authorization: Bearer ${CRON_SECRET} only when CRON_SECRET env
-  // var is configured. We require CRON_SECRET to actually be set before trusting
-  // a Bearer match — otherwise an attacker could send "Bearer undefined" and pass.
-  const cronSecret = process.env.CRON_SECRET;
-  const isVercelCronBearer = !!cronSecret && authHeader === `Bearer ${cronSecret}`;
-  // Vercel also stamps every cron-triggered invocation with `x-vercel-cron: 1`.
-  // Without CRON_SECRET configured (current state), this is our authentication
-  // hook for the scheduled fire. The endpoint is idempotent with built-in
-  // throttles + dedupe, so an external actor forcing an extra run does no harm
-  // beyond what DASH_TOKEN already permits.
-  const isVercelCronHeader = req.headers['x-vercel-cron'] === '1';
-  const dashToken = process.env.DASH_TOKEN;
-  const isDashboard = !!dashToken && token === dashToken;
-
-  if (!isVercelCronBearer && !isVercelCronHeader && !isDashboard) {
+  res.setHeader('Cache-Control', 'no-store');
+  const { isAdmin, isBriefing, isCron } = await import('../_lib/auth.js');
+  const admin = isAdmin(req);
+  if (!admin && !isBriefing(req) && !isCron(req)) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
 
@@ -141,6 +128,12 @@ module.exports = async function handler(req, res) {
 
   const now = new Date();
   const results = { sent: 0, drafts: 0, skipped: 0, errors: 0, details: [] };
+  // details holds subscriber email addresses, so only the dashboard may see it
+  const visibleResults = () => {
+    if (admin) return results;
+    const { details, ...counts } = results;
+    return counts;
+  };
 
   // ── Auto-send helper ──
   // Sends email directly if AUTO_SEND=true and deals are fresh.
@@ -223,7 +216,7 @@ module.exports = async function handler(req, res) {
   try {
     const emails = await redis.smembers('subscribers:emails');
     if (!emails || emails.length === 0) {
-      return res.status(200).json({ ok: true, message: 'No subscribers', results });
+      return res.status(200).json({ ok: true, message: 'No subscribers', results: visibleResults() });
     }
 
     const pipe = redis.pipeline();
@@ -686,7 +679,7 @@ module.exports = async function handler(req, res) {
       }
     }
 
-    return res.status(200).json({ ok: true, results });
+    return res.status(200).json({ ok: true, results: visibleResults() });
   } catch (err) {
     console.error('Cron error:', err);
     return res.status(500).json({ ok: false, error: err.message });

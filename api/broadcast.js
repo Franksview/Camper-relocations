@@ -13,6 +13,7 @@
 //        → logs each send to email:broadcast-log
 
 import { createHash } from 'node:crypto';
+import { isAdmin, isCron } from './_lib/auth.js';
 import { sendEmail, getUnsubUrl, detectLanguage, reserveDailyEmailSlot, releaseDailyEmailSlot } from './_lib/email.js';
 import { FAVOUR_CAMPAIGN, FAVOUR_SUBJECTS, pickFavourVariant, buildFavourEmail } from './_lib/imoova-favour.js';
 
@@ -480,17 +481,12 @@ export default async function handler(req, res) {
   const campaignId = req.query.campaign;
   const config = CAMPAIGNS[campaignId];
 
-  // Scheduled send via Vercel cron (GET). Same trust model as
-  // match-subscribers: CRON_SECRET bearer, or the x-vercel-cron header while
-  // CRON_SECRET isn't configured. Only works for campaigns with cronDays and
-  // only on those UTC dates; date gate + dedupe + daily cap still apply, so a
-  // spoofed call can't do more than the scheduled run would.
+  // Scheduled send via Vercel cron (GET), see isCron in _lib/auth.js. Only works for
+  // campaigns with cronDays and only on those UTC dates; date gate + dedupe + daily cap
+  // still apply.
   let mode = req.query.mode || 'preview';
   if (mode === 'cron') {
-    const cronSecret = process.env.CRON_SECRET;
-    const isCron = (!!cronSecret && req.headers?.authorization === `Bearer ${cronSecret}`)
-      || req.headers?.['x-vercel-cron'] === '1';
-    if (!isCron) return res.status(401).json({ error: 'Unauthorized' });
+    if (!isCron(req)) return res.status(401).json({ error: 'Unauthorized' });
     const today = new Date().toISOString().slice(0, 10);
     if (!config || !Array.isArray(config.cronDays) || !config.cronDays.includes(today)) {
       return res.status(200).json({ ok: true, skipped: 'not a scheduled send day', campaign: campaignId || null, today });
@@ -498,12 +494,9 @@ export default async function handler(req, res) {
     mode = 'send';
   } else {
     // Auth
-    const token = req.query.token;
-    const dashToken = process.env.DASH_TOKEN;
-    if (!dashToken) return res.status(500).json({ error: 'Server misconfigured: DASH_TOKEN not set' });
-    if (token !== dashToken) return res.status(401).json({ error: 'Unauthorized' });
+    if (!process.env.DASH_TOKEN) return res.status(500).json({ error: 'Server misconfigured: DASH_TOKEN not set' });
+    if (!isAdmin(req)) return res.status(401).json({ error: 'Unauthorized' });
   }
-  const token = req.query.token;
 
   if (!config) {
     return res.status(400).json({
@@ -731,9 +724,9 @@ export default async function handler(req, res) {
     validUntil: config.validUntil,
     subscribers: subCount,
     modes: {
-      preview: `GET /api/broadcast?token=${token}&campaign=${campaignId}&mode=preview&city=munich`,
-      send: `POST /api/broadcast?token=${token}&campaign=${campaignId}&mode=send&confirm=true`,
-      results: `GET /api/broadcast?token=${token}&campaign=${campaignId}&mode=results`,
+      preview: `GET /api/broadcast?token=<DASH_TOKEN>&campaign=${campaignId}&mode=preview&city=munich`,
+      send: `POST /api/broadcast?token=<DASH_TOKEN>&campaign=${campaignId}&mode=send&confirm=true`,
+      results: `GET /api/broadcast?token=<DASH_TOKEN>&campaign=${campaignId}&mode=results`,
     },
   });
 }

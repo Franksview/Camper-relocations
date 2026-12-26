@@ -1,5 +1,5 @@
 // Movacamper — Subscriber Pipeline Health Check
-// GET /api/cron/health-check?token=mc-dash-9xK7qW3p
+// GET /api/cron/health-check (x-dash-token header: DASH_TOKEN)
 // Detects: broken records, missed deal notifications, failed welcome emails, fetch errors.
 
 async function getRedis() {
@@ -34,8 +34,9 @@ module.exports = async function handler(req, res) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const dashToken = process.env.DASH_TOKEN;
-  if (!dashToken || req.query.token !== dashToken) {
+  res.setHeader('Cache-Control', 'no-store');
+  const { isAdmin } = await import('../_lib/auth.js');
+  if (!isAdmin(req)) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
 

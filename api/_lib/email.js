@@ -3,17 +3,28 @@
 
 import { sponsorBlockHtml } from './sponsor.js';
 import { createHmac } from 'crypto';
+import { safeEqual } from './auth.js';
 import { buildImoovaUrl } from './search-core.js';
 
 // ── Unsubscribe Tokens ──
-const UNSUB_SECRET = process.env.UNSUB_SECRET || 'mc-unsub-default-secret-2026';
+// The default is public (it is in this repository), so set UNSUB_SECRET in Vercel. Emails
+// sent before that carry links signed with the default; unsubscribing with those keeps
+// working until LEGACY_UNSUB_UNTIL. Preference links do not, because they show personal data.
+const LEGACY_UNSUB_SECRET = 'mc-unsub-default-secret-2026';
+const LEGACY_UNSUB_UNTIL = Date.parse('2027-07-01');
+const UNSUB_SECRET = process.env.UNSUB_SECRET || LEGACY_UNSUB_SECRET;
+
+function signEmail(email, secret) {
+  return createHmac('sha256', secret).update(email.toLowerCase()).digest('hex').slice(0, 24);
+}
 
 export function createUnsubToken(email) {
-  return createHmac('sha256', UNSUB_SECRET).update(email.toLowerCase()).digest('hex').slice(0, 24);
+  return signEmail(email, UNSUB_SECRET);
 }
 
 export function verifyUnsubToken(email, token) {
-  return createUnsubToken(email) === token;
+  if (safeEqual(token, createUnsubToken(email))) return true;
+  return Date.now() < LEGACY_UNSUB_UNTIL && safeEqual(token, signEmail(email, LEGACY_UNSUB_SECRET));
 }
 
 export function getUnsubUrl(email) {
@@ -23,11 +34,11 @@ export function getUnsubUrl(email) {
 
 // ── Preferences Tokens (separate HMAC prefix to avoid token reuse with unsub) ──
 export function createPrefsToken(email) {
-  return createHmac('sha256', UNSUB_SECRET + ':prefs').update(email.toLowerCase()).digest('hex').slice(0, 24);
+  return signEmail(email, UNSUB_SECRET + ':prefs');
 }
 
 export function verifyPrefsToken(email, token) {
-  return createPrefsToken(email) === token;
+  return safeEqual(token, createPrefsToken(email));
 }
 
 export function getPrefsUrl(email, source) {
