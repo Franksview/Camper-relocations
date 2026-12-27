@@ -15,7 +15,6 @@
 import { createHash } from 'node:crypto';
 import { isAdmin, isCron } from './_lib/auth.js';
 import { sendEmail, getUnsubUrl, detectLanguage, reserveDailyEmailSlot, releaseDailyEmailSlot } from './_lib/email.js';
-import { FAVOUR_CAMPAIGN, FAVOUR_SUBJECTS, pickFavourVariant, buildFavourEmail } from './_lib/imoova-favour.js';
 
 const TEST_RECIPIENT = 'frank@movacamper.com';
 
@@ -94,24 +93,6 @@ const CAMPAIGNS = {
     // are deferred a day on these mornings — Frank's call (2026-11-10).
     cronDays: ['2026-11-16', '2026-11-17', '2026-11-18'],
     build: (sub) => buildBlackWeekEmail(sub),
-  },
-  // Imoova "favour" ask (dec 2026, Frank's call 8 Dec). A/B test: variant per
-  // subscriber from a hash of their email; clicks counted by /api/go.
-  // dailyLimit keeps it to 40/day so deal alerts still fit under the shared
-  // 95/day Resend cap, and spreads the test over ~7 days. Fire the send once a
-  // day (manually or scheduled); dedupe skips everyone who already got it.
-  // Refuses to send while IMOOVA_AFF_URL is not set.
-  [FAVOUR_CAMPAIGN]: {
-    subject: FAVOUR_SUBJECTS.A,
-    fromName: 'Frank from Movacamper',
-    validFrom: '2026-12-08',
-    validUntil: '2027-01-31',
-    useDailyCap: true,
-    dailyLimit: 40,
-    requiresEnv: 'IMOOVA_AFF_URL',
-    variant: (sub) => pickFavourVariant(sub.email),
-    subjectFor: (v) => FAVOUR_SUBJECTS[v] || FAVOUR_SUBJECTS.A,
-    build: (sub, v) => buildFavourEmail(sub, v),
   },
 };
 

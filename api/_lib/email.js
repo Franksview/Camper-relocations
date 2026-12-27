@@ -2,6 +2,7 @@
 // Shared module for welcome emails, deal alerts, and broadcasts
 
 import { sponsorBlockHtml } from './sponsor.js';
+import { imoovaBlockHtml } from './imoova-block.js';
 import { createHmac } from 'crypto';
 import { safeEqual } from './auth.js';
 import { buildImoovaUrl } from './search-core.js';
@@ -480,6 +481,8 @@ export function buildDealAlertEmail(subscriber, deals) {
 
   enContent += `<div class="tip">⚡ These deals go fast — relocation companies fill them on a first-come basis. If something catches your eye, grab it!</div>\n`;
 
+  enContent += imoovaBlockHtml('deal-alert', email);
+
   // Europcar promo (valid until 17 May 2026) — Awin tracked link, merchant 7629
   const promoExpiry = new Date('2026-05-17');
   if (new Date() < promoExpiry) {
@@ -563,6 +566,8 @@ export function buildDigestEmail(subscriber, deals, stats) {
 
   content += '<div class="tip">🎯 Want alerts for a specific city instead of the weekly overview? Just reply with your departure city and rough dates — I\'ll set it up for you!</div>\n';
 
+  content += imoovaBlockHtml('weekly-digest', email);
+
   // Paid sponsor slot (empty unless SPONSOR_SLOT is set)
   content += sponsorBlockHtml('weekly-digest');
 
@@ -627,6 +632,7 @@ export function buildNearbyAlertEmail(subscriber, nearbyResults) {
     content += '</div>\n';
   }
 
+  content += imoovaBlockHtml('nearby-alert', email);
   content += `<p>I'll keep watching ${cityDisplay} for you — new deals pop up all the time. In the meantime, adding a preferred travel date helps me find even better matches.</p>\n`;
   content += `<p><a href="${prefsUrl}" class="btn">Update your preferences</a></p>\n`;
 
@@ -675,6 +681,7 @@ export function buildDateFlexAlertEmail(subscriber, deals) {
 
   content += `<div class="tip">🤔 Any chance your dates are flexible? If you can move your window, update your preferences and I'll match you to deals like this one automatically.</div>\n`;
   content += `<p><a href="${prefsUrl}" class="btn">Update my dates</a></p>\n`;
+  content += imoovaBlockHtml('date-flex-alert', email);
 
   // Local language
   let localContent = '';

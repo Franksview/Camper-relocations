@@ -6,7 +6,7 @@
 // redirect.
 
 const DESTINATIONS = {
-  'imoova-favour-dec26': () => process.env.IMOOVA_AFF_URL,
+  'imoova-in-alerts': () => process.env.IMOOVA_AFF_URL,
 };
 
 let _store = null;
