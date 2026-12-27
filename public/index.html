@@ -2948,7 +2948,7 @@ function calculateTripSummary() {
       const perDay = parseFloat(priceMatch[1]);
       if (leg._startDate && leg._endDate) {
         const days = Math.max(1, Math.round((leg._endDate - leg._startDate) / (1000*60*60*24)));
-        totalCost += perDay * days;
+        totalCost += /total/i.test(leg.price) ? perDay : perDay * days; // Roadsurfer prices are trip totals
         drivingDays += days;
       } else {
         totalCost += perDay;
@@ -3711,7 +3711,7 @@ function browseAll() {
       currentDeals = deals;
       let html = `<div class="browse-header"><h3>&#x1F30D; ${deals.length} deals available right now</h3><p>Live relocation deals from <strong>${data.hub || 'top European hubs'}</strong>. Search a specific city above for results from all providers.</p></div>`;
       deals.forEach((deal, i) => { html += renderDealCard({...deal, _utmCampaign: 'featured'}, i); });
-      html += '<div class="browse-tip">💡 <strong>Want more results?</strong> Search a specific city above to get deals from all providers including Roadsurfer, Indie Campers, and more.</div>';
+      html += '<div class="browse-tip">💡 <strong>Want more results?</strong> Search a specific city above to see every deal from there.</div>';
       container.innerHTML = html;
     })
     .catch(err => {
@@ -4418,7 +4418,7 @@ function renderResults(data) {
       : `${cityLabel} is quiet today — but Europe isn't`;
     const emptySub = midTripDeadEnd
       ? `Wrap up your trip here, or continue from another European hub:`
-      : `No deals from ${cityLabel} right now. Here's what's bookable right now in Europe:`;
+      : `No relocation deals from ${cityLabel} right now. Two ways to still get on the road:`;
     // Mid-trip dead-end: the user got here via a relocation and the next leg has
     // no options. The right UX is two equal-weight choices ("stay" vs "move on"),
     // not a Plan B accordion + a destination-input form. Only show fallback deals
@@ -4433,6 +4433,7 @@ function renderResults(data) {
       </div>
       <div id="fallbackDeals"></div>
     ` : `
+      ${renderAccommodationUpsell(meta.from || meta.to, 'no_results')}
       <div id="fallbackDeals"></div>
       ${nearbyHtml ? `<div style="background:#f9fafb;border-radius:10px;padding:12px;margin:12px 0">${nearbyHtml}</div>` : ''}
       <details style="margin:18px 0;border:1px solid #e5e7eb;border-radius:10px">
@@ -4737,8 +4738,9 @@ function renderDealCard(deal, index) {
       if (dayDiff > 0) {
         durationDays = `(${dayDiff} days)`;
         // Try to extract per-night cost and calculate total
+        // (Roadsurfer prices are already a trip total: don't multiply those)
         const priceMatch = (deal.price || '').match(/€([\d.]+)/);
-        if (priceMatch) {
+        if (priceMatch && !/total/i.test(deal.price)) {
           const perNight = parseFloat(priceMatch[1]);
           const total = (perNight * dayDiff).toFixed(0);
           totalPrice = `<span class="deal-price-total">€${total} total</span>`;
@@ -4828,23 +4830,24 @@ function addToTrip(deal) {
 }
 
 // ─── ACCOMMODATION UPSELL (after deal results — high intent moment) ───
-function renderAccommodationUpsell(city) {
+function renderAccommodationUpsell(city, placement = 'after_results') {
   if (!city) return '';
+  const noResults = placement === 'no_results';
   const citySafe = escapeHtml(city);
   const cityDisplay = escapeHtml(displayCity(city));
   return `
     <div class="accommodation-upsell">
       <a href="${safeUrl(AFFILIATE_LINKS.camperdays())}" target="_blank" rel="noopener"
-         onclick="if(window._mcTrack)window._mcTrack('alt_click',{provider:'camperdays',from:'${citySafe}',placement:'after_results'})">
+         onclick="if(window._mcTrack)window._mcTrack('alt_click',{provider:'camperdays',from:'${citySafe}',placement:'${placement}'})">
         <span class="upsell-icon">🚐</span>
         <div class="upsell-text">
-          <strong>Dates or route don't fit?</strong>
+          <strong>${noResults ? `Rent a camper from ${cityDisplay} instead` : "Dates or route don't fit?"}</strong>
           <small>Compare regular camper rentals · Camperdays</small>
         </div>
         <span class="upsell-arrow">&rarr;</span>
       </a>
       <a href="${safeUrl(AFFILIATE_LINKS.booking(city))}" target="_blank" rel="noopener"
-         onclick="if(window._mcTrack)window._mcTrack('alt_click',{provider:'booking',from:'${citySafe}',placement:'after_results'})">
+         onclick="if(window._mcTrack)window._mcTrack('alt_click',{provider:'booking',from:'${citySafe}',placement:'${placement}'})">
         <span class="upsell-icon">🏨</span>
         <div class="upsell-text">
           <strong>Need a place to stay in ${cityDisplay}?</strong>
