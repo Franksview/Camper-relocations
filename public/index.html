@@ -2948,7 +2948,7 @@ function calculateTripSummary() {
       const perDay = parseFloat(priceMatch[1]);
       if (leg._startDate && leg._endDate) {
         const days = Math.max(1, Math.round((leg._endDate - leg._startDate) / (1000*60*60*24)));
-        totalCost += perDay * days;
+        totalCost += /total/i.test(leg.price) ? perDay : perDay * days; // Roadsurfer prices are trip totals
         drivingDays += days;
       } else {
         totalCost += perDay;
@@ -4738,8 +4738,9 @@ function renderDealCard(deal, index) {
       if (dayDiff > 0) {
         durationDays = `(${dayDiff} days)`;
         // Try to extract per-night cost and calculate total
+        // (Roadsurfer prices are already a trip total: don't multiply those)
         const priceMatch = (deal.price || '').match(/€([\d.]+)/);
-        if (priceMatch) {
+        if (priceMatch && !/total/i.test(deal.price)) {
           const perNight = parseFloat(priceMatch[1]);
           const total = (perNight * dayDiff).toFixed(0);
           totalPrice = `<span class="deal-price-total">€${total} total</span>`;
