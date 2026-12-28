@@ -16,6 +16,12 @@ const PENDING_TTL = 7 * 24 * 3600;      // confirmation link stays valid for 7 d
 const CONFIRM_COOLDOWN = 6 * 3600;      // at most one confirmation mail per address per 6h
 const CONFIRM_DAILY_CAP = 30;           // confirmation mails per UTC day, all addresses
 const STATS_TTL = 90 * 24 * 3600;
+
+// ── Bot checks ──
+// Shared business inboxes are what bots tend to sign up, and they answer with auto-replies.
+const ROLE_ADDRESS = /^(abuse|admin|billing|contact|help|info|marketing|no-?reply|office|postmaster|sales|support|webmaster)@/i;
+// The page sends `elapsed`: milliseconds since it loaded. People need longer than this to type an address.
+const MIN_ELAPSED_MS = 2500;
 const GENERIC_OK = {
   success: true,
   pending: true,
@@ -424,13 +430,21 @@ export default async function handler(req, res) {
   }
 
   // ── POST: request a subscription ──
-  const { email, city, date, flexibility, source, website } = req.body || {};
+  const { email, city, date, flexibility, source, website, elapsed } = req.body || {};
 
   // Honeypot: hidden field that people never see. Answer as if it worked.
   if (website) return res.status(200).json(GENERIC_OK);
 
   if (typeof email !== 'string' || email.length > 254 || !/^[^\s@<>"]+@[^\s@<>"]+\.[a-z]{2,}$/i.test(email.trim())) {
     return res.status(400).json({ error: 'Valid email address required' });
+  }
+  if (ROLE_ADDRESS.test(email.trim())) {
+    return res.status(400).json({ error: 'Please use a personal email address' });
+  }
+  // Relocamp's form lives elsewhere and does not send `elapsed`. An error rather than a silent
+  // drop, so a real visitor (fast, or on a page cached before this check) can try again.
+  if (source !== 'relocamp' && !(elapsed >= MIN_ELAPSED_MS)) {
+    return res.status(400).json({ error: 'Please refresh the page and try again' });
   }
   if (!redis) return res.status(503).json({ error: 'Sign-up is temporarily unavailable' });
 

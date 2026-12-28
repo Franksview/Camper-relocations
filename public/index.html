@@ -3964,6 +3964,7 @@ async function submitStickyBar(event, city) {
       body: JSON.stringify({
         email: input.value.trim(),
         website: event.target.querySelector('[name=website]')?.value || '',
+        elapsed: Math.round(performance.now()),
         city: city || 'any',
         date: document.getElementById('travelDate')?.value || null,
         flexibility: flexibility || 7,
@@ -4036,6 +4037,7 @@ async function submitExitPopup(event, city) {
       body: JSON.stringify({
         email: input.value.trim(),
         website: event.target.querySelector('[name=website]')?.value || '',
+        elapsed: Math.round(performance.now()),
         city: city || 'any',
         date: document.getElementById('travelDate')?.value || null,
         flexibility: flexibility || 7,
@@ -4072,6 +4074,7 @@ async function submitDealAlert(event, city, idx) {
       body: JSON.stringify({
         email: input.value.trim(),
         website: event.target.querySelector('[name=website]')?.value || '',
+        elapsed: Math.round(performance.now()),
         city: city || 'any',
         date: document.getElementById('travelDate')?.value || null,
         flexibility: flexibility || 7,
@@ -4107,6 +4110,7 @@ async function submitAlert(event, city) {
       body: JSON.stringify({
         email: input.value.trim(),
         website: event.target.querySelector('[name=website]')?.value || '',
+        elapsed: Math.round(performance.now()),
         city: city || 'any',
         date: document.getElementById('travelDate')?.value || null,
         flexibility: flexibility || 7,
@@ -4145,6 +4149,7 @@ async function submitNewsletter(event) {
       body: JSON.stringify({
         email: input.value.trim(),
         website: event.target.querySelector('[name=website]')?.value || '',
+        elapsed: Math.round(performance.now()),
         city: 'any',
       }),
     });
@@ -4245,6 +4250,7 @@ async function submitContextualSubscribe(event, city) {
       body: JSON.stringify({
         email: input.value.trim(),
         website: event.target.querySelector('[name=website]')?.value || '',
+        elapsed: Math.round(performance.now()),
         city: city || 'any',
         date: document.getElementById('travelDate')?.value || null,
         flexibility: flexibility || 7,
