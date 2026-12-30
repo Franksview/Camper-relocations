@@ -348,9 +348,13 @@ export default async function handler(req, res) {
         d.setDate(d.getDate() - i);
         dates.push(d.toISOString().slice(0, 10));
       }
-      const [mcLog, reloLog, ...breakdowns] = await Promise.all([
+      const [mcLog, reloLog, imoovaMail, placements, ...breakdowns] = await Promise.all([
         redis.lrange('stats:alt_clicks_log', 0, limit - 1).catch(() => []),
         redis.lrange('relo:stats:alt_clicks_log', 0, limit - 1).catch(() => []),
+        // Imoova block in subscriber emails (api/go.js), running total since launch
+        redis.hgetall('clicks:imoova-in-alerts').catch(() => ({})),
+        Promise.all(dates.flatMap(date => ['', 'relo:'].map(pre =>
+          redis.hgetall(`${pre}stats:alt_clicks_by_placement:${date}`).catch(() => ({}))))),
         ...dates.flatMap(date => [
           redis.hgetall(`stats:alt_clicks_by_provider:${date}`).catch(() => ({})),
           redis.hgetall(`relo:stats:alt_clicks_by_provider:${date}`).catch(() => ({})),
@@ -361,14 +365,25 @@ export default async function handler(req, res) {
         .filter(Boolean)
         .sort((a, b) => new Date(b.ts) - new Date(a.ts));
       // Aggregate by_provider across both sources + all dates
-      const byProvider = {};
-      breakdowns.forEach(hash => {
-        if (!hash) return;
-        Object.entries(hash).forEach(([provider, count]) => {
-          byProvider[provider] = (byProvider[provider] || 0) + parseInt(count, 10);
-        });
+      const addTo = (target, hash) => Object.entries(hash || {}).forEach(([k, count]) => {
+        target[k] = (target[k] || 0) + (parseInt(count, 10) || 0);
       });
-      return res.status(200).json({ clicks, total: clicks.length, by_provider: byProvider, days });
+      const byProvider = {};
+      const bySite = { movacamper: {}, relocamp: {} };
+      breakdowns.forEach((hash, i) => {
+        addTo(byProvider, hash);
+        addTo(i % 2 === 0 ? bySite.movacamper : bySite.relocamp, hash);
+      });
+      const byPlacement = {};
+      placements.forEach(hash => addTo(byPlacement, hash));
+      // 'X' is the fallback variant used for our own tests, so leave it out
+      const imoovaMailClicks = Object.entries(imoovaMail || {})
+        .filter(([v]) => v !== 'X')
+        .reduce((sum, [, count]) => sum + (parseInt(count, 10) || 0), 0);
+      return res.status(200).json({
+        clicks, total: clicks.length, by_provider: byProvider, by_site: bySite,
+        by_placement: byPlacement, imoova_mail_clicks: imoovaMailClicks, days,
+      });
     } catch (err) {
       return res.status(500).json({ error: 'Failed to fetch alt clicks' });
     }

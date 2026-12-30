@@ -27,12 +27,13 @@ export default async function handler(req, res) {
     // reasons (thin Imoova pool, all subs throttled) — we shouldn't alert in
     // those cases. The snapshot is the honest "did cron run yesterday" signal.
     const auth = { headers: { 'x-dash-token': TOKEN } };
-    const [statsRes, subsRes, logRes, invRes, ai14Res] = await Promise.all([
+    const [statsRes, subsRes, logRes, invRes, ai14Res, altRes] = await Promise.all([
       fetch(`${BASE}/api/stats?days=60`, auth),
       fetch(`${BASE}/api/stats?action=subscribers`, auth),
       fetch(`${BASE}/api/stats?action=auto-sent-log&limit=200`, auth),
       fetch(`${BASE}/api/stats?action=imoova-pool-history&days=2`, auth),
       fetch(`${BASE}/api/stats?days=14`, auth),
+      fetch(`${BASE}/api/stats?action=alt-clicks&days=7`, auth).catch(() => null),
     ]);
 
     if (!statsRes.ok || !subsRes.ok || !logRes.ok) {
@@ -95,6 +96,24 @@ export default async function handler(req, res) {
         }
       }
     } catch { /* best-effort — don't fail the whole briefing over this */ }
+
+    // ── 1c. Clicks on partner buttons (7 days) + Imoova block in emails ──────
+    let partner = null;
+    try {
+      if (altRes && altRes.ok) {
+        const alt = await altRes.json();
+        const sites = alt.by_site || {};
+        const rows = [...new Set([...Object.keys(sites.movacamper || {}), ...Object.keys(sites.relocamp || {})])]
+          .map(name => ({ name, mc: sites.movacamper?.[name] || 0, rc: sites.relocamp?.[name] || 0 }))
+          .sort((a, b) => (b.mc + b.rc) - (a.mc + a.rc))
+          .slice(0, 8);
+        const placements = Object.entries(alt.by_placement || {})
+          .sort((a, b) => b[1] - a[1]).slice(0, 6);
+        partner = { rows, placements, imoovaMail: alt.imoova_mail_clicks || 0 };
+      }
+    } catch { /* best-effort — don't fail the whole briefing over this */ }
+    // Provider names come from the public track endpoint, so escape them
+    const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
     // ── 2. Delta calculations from timeseries ────────────────────────────────
     function sumKey(arr, key) {
@@ -338,6 +357,17 @@ export default async function handler(req, res) {
     </table>
   </td></tr>
   <tr><td style="height:12px"></td></tr>
+  ${partner ? `<tr><td style="background:#1e293b;border-radius:12px;padding:18px 20px">
+    <p style="margin:0 0 12px;font-size:11px;font-weight:700;color:#facc15;letter-spacing:1.5px;text-transform:uppercase">&#9679; Partner clicks (7d)</p>
+    <table width="100%" cellpadding="0" cellspacing="0" style="font-size:12px;color:#94a3b8">
+      <tr><td></td><td style="text-align:right;color:#475569">Movacamper</td><td style="text-align:right;color:#475569">Relocamp</td></tr>
+      ${partner.rows.map(r => `
+      <tr><td style="padding:3px 0">${esc(r.name)}</td><td style="text-align:right;color:#fff;font-weight:700">${r.mc}</td><td style="text-align:right;color:#fff;font-weight:700">${r.rc}</td></tr>`).join('') || '<tr><td colspan="3">No partner clicks in the last 7 days.</td></tr>'}
+    </table>
+    ${partner.placements.length ? `<p style="margin:8px 0 0;color:#94a3b8;font-size:12px">Per spot: ${partner.placements.map(([k, n]) => `${esc(k.replace('|', ' · '))} ${n}`).join(', ')}</p>` : ''}
+    <p style="margin:8px 0 0;color:#94a3b8;font-size:12px">Imoova link in emails, total since 27 Dec: <strong style="color:#fff">${partner.imoovaMail}</strong></p>
+  </td></tr>
+  <tr><td style="height:12px"></td></tr>` : ''}
   ${aiReferral ? `<tr><td style="background:#1e293b;border-radius:12px;padding:18px 20px">
     <p style="margin:0 0 12px;font-size:11px;font-weight:700;color:#c084fc;letter-spacing:1.5px;text-transform:uppercase">&#9679; AI-chat referral share (14d)</p>
     ${aiReferral.enoughData ? `
