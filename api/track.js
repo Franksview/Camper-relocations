@@ -115,6 +115,9 @@ export default async function handler(req, res) {
   const from = cleanField(body.from, 60);
   const to = cleanField(body.to, 60);
   const variant = body.variant;
+  // Where on the page the partner button sat, e.g. 'no_results' / 'after_results'.
+  // Tight charset: it becomes a Redis hash field on a public endpoint.
+  const placement = typeof body.placement === 'string' && /^[a-z0-9_-]{1,30}$/.test(body.placement) ? body.placement : '';
   const count = body.count;
   const date = today();
   const ip = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket?.remoteAddress || 'unknown';
@@ -232,6 +235,7 @@ export default async function handler(req, res) {
         from: from || '',
         to: to || '',
         source: source || 'movacamper',
+        placement,
         ts: new Date().toISOString(),
         type: 'alt',
       });
@@ -241,6 +245,10 @@ export default async function handler(req, res) {
       if (provider) {
         pipe.hincrby(`${pre}stats:alt_clicks_by_provider:${date}`, provider.toLowerCase(), 1);
         pipe.expire(`${pre}stats:alt_clicks_by_provider:${date}`, ttl);
+        if (placement) {
+          pipe.hincrby(`${pre}stats:alt_clicks_by_placement:${date}`, `${provider.toLowerCase()}|${placement}`, 1);
+          pipe.expire(`${pre}stats:alt_clicks_by_placement:${date}`, ttl);
+        }
       }
     }
 
