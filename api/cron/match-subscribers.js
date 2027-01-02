@@ -67,22 +67,22 @@ async function getRedis() {
   return null;
 }
 
-// Alerts Frank when the Imoova global pool has been empty for 2+ consecutive
-// days — the exact signature of the May/June 17-day blackout that went
-// unnoticed until Frank spotted it himself. Self-clearing: the "already sent"
-// flag is removed once the pool recovers, so a future blackout alerts again.
-async function checkInventoryBlackout(redis, todayDate, todayGlobalUnique) {
+// Alerts Frank when the Imoova scraper has failed for 2+ consecutive days (page
+// unreachable, or loaded but unreadable) — the May/June blackout went unnoticed
+// for 17 days. Imoova simply having no trips in Europe ('empty') is not a failure.
+// Self-clearing: the "already sent" flag is removed once the scraper works again.
+async function checkInventoryBlackout(redis, todayDate, todayStatus) {
   const BLACKOUT_FLAG_KEY = 'alert:imoova-blackout-sent';
+  const failed = s => s === 'broken' || s === 'unreachable';
   try {
-    if (todayGlobalUnique >= 1) {
+    if (!failed(todayStatus)) {
       await redis.del(BLACKOUT_FLAG_KEY);
       return;
     }
     const yesterday = new Date(Date.now() - 24 * 3600 * 1000).toISOString().slice(0, 10);
     const prevRaw = await redis.get(`stats:imoova_pool:${yesterday}`);
     const prev = prevRaw ? (typeof prevRaw === 'string' ? JSON.parse(prevRaw) : prevRaw) : null;
-    const prevGlobalUnique = prev ? (prev.global_unique_deals ?? 0) : null;
-    if (prevGlobalUnique === null || prevGlobalUnique >= 1) return; // only 1 bad day so far — wait for confirmation
+    if (!failed(prev?.status)) return; // only 1 bad day so far — wait for confirmation
 
     const alreadySent = await redis.get(BLACKOUT_FLAG_KEY);
     if (alreadySent) return; // already alerted for this ongoing blackout
@@ -98,10 +98,12 @@ async function checkInventoryBlackout(redis, todayDate, todayGlobalUnique) {
       body: JSON.stringify({
         from: FROM,
         to: TO,
-        subject: '🚨 Imoova pool empty 2 days in a row — possible blackout',
-        html: `<p>The global Imoova EU relocations pool has shown <strong>0 unique deals</strong> for two consecutive days (${yesterday} and ${todayDate}).</p>
-<p>This is the same pattern as the May/June scraper blackout, where Imoova changed their page structure and our parser silently stopped matching anything for 17 days.</p>
-<p>Check: <a href="https://www.imoova.com/relocations?region=EU">https://www.imoova.com/relocations?region=EU</a> loads deals in a browser? If yes, the scraper regex in api/lib/search-core.js likely needs an update for a structure change.</p>`,
+        subject: '🚨 Imoova scraper failed 2 days in a row',
+        html: `<p>The daily Imoova check failed on ${yesterday} and ${todayDate}. ${todayStatus === 'unreachable'
+          ? 'The page did not load for our server: Imoova may be down or blocking us.'
+          : 'The page loaded, but we could not read any deals and it did not say there are none. Imoova probably changed their page structure.'}</p>
+<p>Check: <a href="https://www.imoova.com/deals/europe">https://www.imoova.com/deals/europe</a>. If it loads in a browser, look at fetchImoovaPage / parseImoovaHtml in api/_lib/search-core.js.</p>
+<p>Deals on the sites and in subscriber emails do not come from Imoova, so they are not affected.</p>`,
       }),
     });
     if (sendRes.ok) {
@@ -205,7 +207,7 @@ module.exports = async function handler(req, res) {
 
   const {
     normalizeCitySlug, fetchAllDealsForCity, matchDealsToDate,
-    HUB_CITIES, fetchImoovaPage, parseImoovaHtml, capitalize,
+    HUB_CITIES, checkImoovaEurope, capitalize,
     cityRegionMap, isPerfectDeal,
   } = await getSearchCore();
 
@@ -265,6 +267,9 @@ module.exports = async function handler(req, res) {
       } catch (e) { /* best-effort */ }
     }));
 
+    // No Imoova block in emails while Imoova has no trips in Europe (set below)
+    let hideImoova = false;
+
     // Inventory snapshot — daily record of what Imoova's EU pool looked like
     // when this cron ran. Lets the dashboard show if upstream inventory is thin
     // (the actual reason for low send-volume) vs our own scraper/throttle bugs.
@@ -291,22 +296,22 @@ module.exports = async function handler(req, res) {
       const globalOrigins = {};
       const globalDestinations = {};
       let globalUnique = 0;
+      let imoovaStatus = 'unreachable';
       try {
-        const { html } = await fetchImoovaPage('global', 5000);
-        if (html) {
-          const all = parseImoovaHtml(html);
-          const globalSeen = new Set();
-          for (const d of all) {
-            const fp = `${(d.from||'').toLowerCase()}-${(d.to||'').toLowerCase()}-${d.date_range||''}`;
-            if (globalSeen.has(fp)) continue;
-            globalSeen.add(fp);
-            const o = (d.from || '').toLowerCase().trim();
-            const t = (d.to || '').toLowerCase().trim();
-            if (o) globalOrigins[o] = (globalOrigins[o] || 0) + 1;
-            if (t) globalDestinations[t] = (globalDestinations[t] || 0) + 1;
-          }
-          globalUnique = globalSeen.size;
+        const { status, deals: all } = await checkImoovaEurope(5000);
+        imoovaStatus = status;
+        hideImoova = status === 'empty';
+        const globalSeen = new Set();
+        for (const d of all) {
+          const fp = `${(d.from||'').toLowerCase()}-${(d.to||'').toLowerCase()}-${d.date_range||''}`;
+          if (globalSeen.has(fp)) continue;
+          globalSeen.add(fp);
+          const o = (d.from || '').toLowerCase().trim();
+          const t = (d.to || '').toLowerCase().trim();
+          if (o) globalOrigins[o] = (globalOrigins[o] || 0) + 1;
+          if (t) globalDestinations[t] = (globalDestinations[t] || 0) + 1;
         }
+        globalUnique = globalSeen.size;
       } catch (e) {
         console.log('[cron] global-pool snapshot failed:', e.message);
       }
@@ -321,12 +326,13 @@ module.exports = async function handler(req, res) {
         origins: cronOrigins,
         destinations: cronDestinations,
         // Global view: full Imoova EU page (catches non-HUB origins too)
+        status: imoovaStatus, // ok | empty | broken | unreachable
         global_unique_deals: globalUnique,
         global_origins: globalOrigins,
         global_destinations: globalDestinations,
       };
       await redis.set(`stats:imoova_pool:${todayDate}`, JSON.stringify(snapshot), 'EX', 90 * 24 * 3600);
-      await checkInventoryBlackout(redis, todayDate, globalUnique);
+      await checkInventoryBlackout(redis, todayDate, imoovaStatus);
     } catch (e) {
       console.log('[cron] inventory snapshot failed:', e.message);
     }
@@ -442,7 +448,7 @@ module.exports = async function handler(req, res) {
               ...perfectDeals,
               ...matchedDeals.filter(d => !perfectDeals.includes(d)),
             ];
-            const emailData = buildDealAlertEmail(sub, orderedDeals);
+            const emailData = buildDealAlertEmail(sub, orderedDeals, { hideImoova });
             const dealFingerprints = orderedDeals.map(d => `${d.from}-${d.to}-${d.date_range}`);
             const draft = {
               to: sub.email, subject: emailData.subject, html: emailData.html,
@@ -476,7 +482,7 @@ module.exports = async function handler(req, res) {
             .filter(group => group.deals.length > 0);
 
           if (nearbyWithDateMatch.length > 0) {
-            const emailData = buildNearbyAlertEmail(sub, nearbyWithDateMatch);
+            const emailData = buildNearbyAlertEmail(sub, nearbyWithDateMatch, { hideImoova });
             const totalNearby = nearbyWithDateMatch.reduce((s, g) => s + g.deals.length, 0);
             const nearbyDeals = nearbyWithDateMatch.slice(0, 3).flatMap(g =>
               g.deals.slice(0, 2).map(d => ({
@@ -510,7 +516,7 @@ module.exports = async function handler(req, res) {
           // way as other sends (autoSendOrDraft skips if these exact deals were already
           // sent last time), so this won't re-nag daily about the same stale listing.
           if (exactCandidates.length > 0) {
-            const emailData = buildDateFlexAlertEmail(sub, exactCandidates);
+            const emailData = buildDateFlexAlertEmail(sub, exactCandidates, { hideImoova });
             const dealFingerprints = exactCandidates.slice(0, 5).map(d => `${d.from}-${d.to}-${d.date_range}`);
             const draft = {
               to: sub.email, subject: emailData.subject, html: emailData.html,
@@ -540,7 +546,7 @@ module.exports = async function handler(req, res) {
           const nearbyAnyDate = nearby.filter(g => g.deals.length > 0);
 
           if (nearbyAnyDate.length > 0 && daysSinceLastEmail >= 7) {
-            const emailData = buildNearbyAlertEmail(sub, nearbyAnyDate);
+            const emailData = buildNearbyAlertEmail(sub, nearbyAnyDate, { hideImoova });
             const totalNearby = nearbyAnyDate.reduce((s, g) => s + g.deals.length, 0);
             const nearbyDeals = nearbyAnyDate.slice(0, 3).flatMap(g =>
               g.deals.slice(0, 2).map(d => ({
@@ -643,7 +649,7 @@ module.exports = async function handler(req, res) {
             totalDeals: uniqueDeals.length,
             topCity: topCity ? capitalize(topCity[0]) : null,
             topCityCount: topCity ? topCity[1] : 0,
-          });
+          }, { hideImoova });
           const dealFingerprints = uniqueDeals.slice(0, 5).map(d => `${d.from}-${d.to}-${d.date_range}`);
           const draft = {
             to: sub.email, subject: emailData.subject, html: emailData.html,

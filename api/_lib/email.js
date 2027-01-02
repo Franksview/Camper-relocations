@@ -437,7 +437,7 @@ export function buildNonEUWelcomeEmail(subscriber) {
 }
 
 // ── Deal Alert Email ──
-export function buildDealAlertEmail(subscriber, deals) {
+export function buildDealAlertEmail(subscriber, deals, { hideImoova = false } = {}) {
   const { email, city, date, source } = subscriber;
   const lang = detectLanguage(city);
   const unsubUrl = getUnsubUrl(email);
@@ -481,7 +481,7 @@ export function buildDealAlertEmail(subscriber, deals) {
 
   enContent += `<div class="tip">⚡ These deals go fast — relocation companies fill them on a first-come basis. If something catches your eye, grab it!</div>\n`;
 
-  enContent += imoovaBlockHtml('deal-alert', email);
+  enContent += imoovaBlockHtml('deal-alert', email, hideImoova);
 
   // Europcar promo (valid until 17 May 2026) — Awin tracked link, merchant 7629
   const promoExpiry = new Date('2026-05-17');
@@ -535,7 +535,7 @@ export function buildDealAlertEmail(subscriber, deals) {
 }
 
 // ── Weekly Digest Email ──
-export function buildDigestEmail(subscriber, deals, stats) {
+export function buildDigestEmail(subscriber, deals, stats, { hideImoova = false } = {}) {
   const { email, source } = subscriber;
   const unsubUrl = getUnsubUrl(email);
   const prefsUrl = getPrefsUrl(email, source);
@@ -566,7 +566,7 @@ export function buildDigestEmail(subscriber, deals, stats) {
 
   content += '<div class="tip">🎯 Want alerts for a specific city instead of the weekly overview? Just reply with your departure city and rough dates — I\'ll set it up for you!</div>\n';
 
-  content += imoovaBlockHtml('weekly-digest', email);
+  content += imoovaBlockHtml('weekly-digest', email, hideImoova);
 
   // Paid sponsor slot (empty unless SPONSOR_SLOT is set)
   content += sponsorBlockHtml('weekly-digest');
@@ -588,7 +588,7 @@ export function buildDigestEmail(subscriber, deals, stats) {
 }
 
 // ── Nearby Alert Email (deals from nearby cities, not exact match) ──
-export function buildNearbyAlertEmail(subscriber, nearbyResults) {
+export function buildNearbyAlertEmail(subscriber, nearbyResults, { hideImoova = false } = {}) {
   const { email, city, source } = subscriber;
   const lang = detectLanguage(city);
   const unsubUrl = getUnsubUrl(email);
@@ -632,7 +632,7 @@ export function buildNearbyAlertEmail(subscriber, nearbyResults) {
     content += '</div>\n';
   }
 
-  content += imoovaBlockHtml('nearby-alert', email);
+  content += imoovaBlockHtml('nearby-alert', email, hideImoova);
   content += `<p>I'll keep watching ${cityDisplay} for you — new deals pop up all the time. In the meantime, adding a preferred travel date helps me find even better matches.</p>\n`;
   content += `<p><a href="${prefsUrl}" class="btn">Update your preferences</a></p>\n`;
 
@@ -653,7 +653,7 @@ export function buildNearbyAlertEmail(subscriber, nearbyResults) {
 }
 
 // ── Date Flex Alert (deal exists in subscriber's own city/region, but dates don't match) ──
-export function buildDateFlexAlertEmail(subscriber, deals) {
+export function buildDateFlexAlertEmail(subscriber, deals, { hideImoova = false } = {}) {
   const { email, city, date, flexibility, source } = subscriber;
   const lang = detectLanguage(city);
   const unsubUrl = getUnsubUrl(email);
@@ -681,7 +681,7 @@ export function buildDateFlexAlertEmail(subscriber, deals) {
 
   content += `<div class="tip">🤔 Any chance your dates are flexible? If you can move your window, update your preferences and I'll match you to deals like this one automatically.</div>\n`;
   content += `<p><a href="${prefsUrl}" class="btn">Update my dates</a></p>\n`;
-  content += imoovaBlockHtml('date-flex-alert', email);
+  content += imoovaBlockHtml('date-flex-alert', email, hideImoova);
 
   // Local language
   let localContent = '';
