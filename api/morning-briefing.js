@@ -283,7 +283,12 @@ export default async function handler(req, res) {
     const cronBadge = (() => {
       if (yesterdayInventory) {
         const pool = yesterdayInventory.global_unique_deals ?? yesterdayInventory.unique_deals ?? 0;
-        return `<span style="color:#4ade80;font-weight:700">✓ Ran yesterday · ${sentYesterday} emails sent · ${pool} deals in Imoova pool</span>`;
+        const imoova = {
+          empty: 'Imoova has no trips in Europe',
+          broken: '⚠ Imoova page could not be read',
+          unreachable: '⚠ Imoova page did not load',
+        }[yesterdayInventory.status] || `${pool} deals in Imoova pool`;
+        return `<span style="color:#4ade80;font-weight:700">✓ Ran yesterday · ${sentYesterday} emails sent · ${imoova}</span>`;
       }
       if (sentYesterday > 0) {
         return `<span style="color:#4ade80;font-weight:700">✓ Ran yesterday (${sentYesterday} emails)</span>`;

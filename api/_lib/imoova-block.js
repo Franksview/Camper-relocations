@@ -4,7 +4,8 @@
 //
 // The link is never hard-coded: it comes from the IMOOVA_AFF_URL env var, and
 // the button goes through /api/go so clicks are counted per email type. Without
-// that env var the block is left out.
+// that env var the block is left out. Also left out (hide = true) while Imoova
+// has no trips in Europe: no point sending people to an empty page.
 
 import { createHash } from 'node:crypto';
 
@@ -13,8 +14,8 @@ export const IMOOVA_BLOCK_CAMPAIGN = 'imoova-in-alerts';
 // One letter per email type, stored as the "variant" in the click counts.
 const EMAIL_TYPES = { 'deal-alert': 'A', 'weekly-digest': 'D', 'nearby-alert': 'N', 'date-flex-alert': 'F' };
 
-export function imoovaBlockHtml(emailType, email) {
-  if (!process.env.IMOOVA_AFF_URL) return '';
+export function imoovaBlockHtml(emailType, email, hide = false) {
+  if (hide || !process.env.IMOOVA_AFF_URL) return '';
   const ref = createHash('sha256').update(String(email).toLowerCase()).digest('hex').slice(0, 12); // no address in the URL
   const link = `https://www.movacamper.com/api/go?c=${IMOOVA_BLOCK_CAMPAIGN}&amp;v=${EMAIL_TYPES[emailType] || 'X'}&amp;r=${ref}`;
   return `<div style="border:1px solid #e5e7eb;border-radius:8px;padding:16px;margin:16px 0;text-align:center">

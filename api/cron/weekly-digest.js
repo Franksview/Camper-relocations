@@ -14,7 +14,7 @@
 
 import { isAdmin, isCron } from '../_lib/auth.js';
 import { buildDigestEmail, sendEmail, reserveDailyEmailSlot, releaseDailyEmailSlot } from '../_lib/email.js';
-import { fetchRoadsurferDeals } from '../_lib/search-core.js';
+import { fetchRoadsurferDeals, checkImoovaEurope } from '../_lib/search-core.js';
 
 const DIGEST_SENT_KEY_PREFIX = 'digest:weekly:sent:';
 const AUTO_SEND_LOG_KEY = 'email:auto-sent-log';
@@ -100,10 +100,13 @@ export default async function handler(req, res) {
   const stats = computeStats(deals);
   console.log(`[weekly-digest] ${deals.length} deals fetched, topCity=${stats.topCity}`);
 
+  // No Imoova block while Imoova has no trips in Europe. Any doubt: keep it.
+  const hideImoova = await checkImoovaEurope().then(r => r.status === 'empty').catch(() => false);
+
   // ── Preview: send test email to frank@movacamper.com ──
   if (preview) {
     const previewSub = { email: 'frank@movacamper.com', name: 'Frank', city: 'any' };
-    const { html, subject } = buildDigestEmail(previewSub, deals, stats);
+    const { html, subject } = buildDigestEmail(previewSub, deals, stats, { hideImoova });
     const result = await sendEmail({ to: previewSub.email, subject: `[PREVIEW] ${subject}`, html });
     return res.status(result.sent ? 200 : 500).json({
       ok: result.sent,
@@ -185,7 +188,7 @@ export default async function handler(req, res) {
         if (!(await reserveDailyEmailSlot(redis))) {
           return { email: sub.email, sent: false, reason: 'daily email cap' };
         }
-        const { html, subject } = buildDigestEmail(sub, deals, stats);
+        const { html, subject } = buildDigestEmail(sub, deals, stats, { hideImoova });
         const r = await sendEmail({ to: sub.email, subject, html, fromName: 'Frank from Movacamper' });
         if (!r.sent) await releaseDailyEmailSlot(redis);
         if (r.sent) {

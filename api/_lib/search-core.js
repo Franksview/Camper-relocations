@@ -456,7 +456,8 @@ export async function fetchImoovaPage(city, timeoutMs = 10000) {
   // redirect to client-rendered SPA pages with no deals in HTML. The global EU page
   // still server-renders ~50 deals. Strategy: fetch global once, filter by origin
   // city at the caller. `city` param kept for log/debug only.
-  const url = 'https://www.imoova.com/relocations?region=EU';
+  // 2027-01: that URL now redirects to /deals/europe.
+  const url = 'https://www.imoova.com/deals/europe';
   const now = Date.now();
   const cached = _imoovaCache.get(url);
   if (cached && cached.expiresAt > now) {
@@ -564,6 +565,20 @@ export function parseImoovaHtml(html) {
   }
 
   return deals;
+}
+
+// Is Imoova's Europe page empty, or is our scraper broken? Both parse to 0 deals.
+//   ok          → deals parsed
+//   empty       → Imoova itself says there are no trips
+//   broken      → page loaded, but neither deals nor the "no trips" message found
+//   unreachable → page did not load
+export async function checkImoovaEurope(timeoutMs = 5000) {
+  const { html } = await fetchImoovaPage('global', timeoutMs);
+  if (!html) return { status: 'unreachable', deals: [] };
+  const deals = parseImoovaHtml(html);
+  if (deals.length > 0) return { status: 'ok', deals };
+  const saysEmpty = /No relocations match your search/i.test(html) && !/RLC\d+/.test(html);
+  return { status: saysEmpty ? 'empty' : 'broken', deals };
 }
 
 export function cleanCityName(name) {
